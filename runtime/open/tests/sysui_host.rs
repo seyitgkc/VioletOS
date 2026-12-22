@@ -12,6 +12,16 @@ extern crate alloc;
 mod sysui;
 use sysui::*;
 
+#[test]
+fn brightness_restore_accepts_only_slider_values() {
+    for value in ["0", "4", "101", "255", "300", "-1", "35%", "", "25 20"] {
+        assert_eq!(brightness_preference(value), None);
+    }
+    for n in 5..=100u8 {
+        assert_eq!(brightness_preference(&n.to_string()), Some(n));
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }

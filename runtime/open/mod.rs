@@ -702,6 +702,8 @@ impl Runtime {
     /// and the answers kept in /data come in now, before Home starts.
     pub fn open_data(&mut self) {
         let listed = data::load(&mut self.fs);
+        #[cfg(fogona_retca_dedicated)]
+        self.restore_brightness();
         btlink::data_ready();
         self.store = appstore::Store::load(self.fs.local_mut(), &mut data::AppWindow);
         self.book = manifest::Book::load(&mut self.fs);
@@ -3415,6 +3417,8 @@ pub fn run() -> ! {
     }
     let rt = boot();
     if trusted_ui::opened() {
+        #[cfg(fogona_retca_dedicated)]
+        rt.restore_brightness();
         rt.overlay_load();
         rt.twin_load();
     }

@@ -724,6 +724,8 @@ impl Board {
         }
         if cfg!(fogona_board) {
             self.probe_fogona();
+            #[cfg(fogona_retca_dedicated)]
+            self.set_brightness(server::BOOT_BRIGHTNESS);
             return;
         }
         if !cfg!(moto_board) {

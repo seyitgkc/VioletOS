@@ -4233,6 +4233,8 @@ fn film_of_the_liquid_edge() {
 #[test]
 fn the_brightness_asked_for_reaches_the_board() {
     let (mut d, mut p) = phone(None);
+    let initial = d.call(&mut p, OPEN, Message::new(EXECUTE, SCREEN_BRIGHTNESS, u32::MAX));
+    assert_eq!(initial.arg, if cfg!(fogona_retca_dedicated) { 35 } else { 100 });
     let r = d.call(&mut p, OPEN, Message::new(EXECUTE, SCREEN_BRIGHTNESS, 40));
     assert_eq!((r.op, r.arg), (Message::result(0).op, 40));
     assert_eq!(p.lit.last(), Some(&40));

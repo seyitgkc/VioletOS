@@ -60,6 +60,10 @@ const CHECKING_MS: u32 = 8;
 #[path = "../../services/fingerprint/status.rs"]
 pub mod fp_status;
 const FP_MAX_FAILURES: u32 = 5;
+const FP_NOTE_MISS: &str = "FINGER NOT RECOGNIZED";
+const FP_NOTE_UNCLEAR: &str = "UNCLEAR SCAN - TRY AGAIN";
+/// The saved display preference becomes available only after /data opens.
+pub const BOOT_BRIGHTNESS: u8 = if cfg!(fogona_retca_dedicated) { 35 } else { 100 };
 
 /// Snapshot of the Fingerprint service's read-only status page.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -911,7 +915,7 @@ impl Display {
             pair_by: if cfg!(bt_service) { BLUETOOTH } else { OPEN },
             front_pid: 0,
             bt_state: 0,
-            brightness: 100,
+            brightness: BOOT_BRIGHTNESS,
             screen_share: None,
             system: None,
             usb_word: None,
@@ -2061,7 +2065,7 @@ impl Display {
             } else {
                 ""
             };
-            if self.fp_note != want && (want.is_empty() || self.fp_note.is_empty() || self.fp_note == "TOUCH SENSOR TO UNLOCK" || self.fp_note == "TRY AGAIN" || self.fp_note == "TOUCH SENSOR FIRMLY") {
+            if self.fp_note != want && (want.is_empty() || self.fp_note.is_empty() || self.fp_note == "TOUCH SENSOR TO UNLOCK" || self.fp_note == FP_NOTE_MISS || self.fp_note == FP_NOTE_UNCLEAR) {
                 self.fp_note = want;
                 self.dirty |= locked;
             }
@@ -2089,11 +2093,11 @@ impl Display {
             }
             fp_status::OS_NOMATCH => {
                 self.fp_failures = self.fp_failures.saturating_add(1);
-                self.fp_note = if self.fp_failures >= FP_MAX_FAILURES { "USE PASSCODE" } else { "TRY AGAIN" };
+                self.fp_note = if self.fp_failures >= FP_MAX_FAILURES { "USE PASSCODE" } else { FP_NOTE_MISS };
                 self.dirty = true;
             }
             fp_status::OS_BAD_QUALITY => {
-                self.fp_note = "TOUCH SENSOR FIRMLY";
+                self.fp_note = FP_NOTE_UNCLEAR;
                 self.dirty = true;
             }
             _ => {}

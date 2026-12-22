@@ -617,6 +617,15 @@ fn put_title(m: &mut Message, title: &str) {
 }
 
 impl Runtime {
+    /// Called once after loading the owner's settings, including on a boot
+    /// that waits at the passcode screen. Blank/sleep is never a preference.
+    #[cfg(fogona_retca_dedicated)]
+    pub(super) fn restore_brightness(&self) {
+        if let Some(pct) = self.setting("display.brightness").as_deref().and_then(sysui::brightness_preference) {
+            let _ = call(Message::new(EXECUTE, SCREEN_BRIGHTNESS, u32::from(pct)));
+        }
+    }
+
     /// Synchronize cached `fp.*` look state and `/tmp/.home-tiles` ground, preferring whichever
     /// changed more recently so both Settings toggles and Home renders take effect immediately.
     fn sync_band_look(&mut self) -> (u8, bool, Option<u32>) {
@@ -1326,6 +1335,16 @@ impl Runtime {
             ("brightness", Some(val)) => {
                 let Ok(pct) = val.parse::<u32>() else { return String::from("error usage: brightness [0..100]\n") };
                 let r = call(Message::new(EXECUTE, SCREEN_BRIGHTNESS, pct.min(100)));
+                #[cfg(fogona_retca_dedicated)]
+                if r.op == OK && opened() && (5..=100).contains(&r.arg) {
+                    let value = alloc::format!("{}", r.arg);
+                    if self.setting("display.brightness").as_deref() != Some(value.as_str()) {
+                        let saved = self.sys_set(alloc::format!("display.brightness {}", value).split_whitespace());
+                        if saved.trim() != "ok" {
+                            note("brightness preference not saved");
+                        }
+                    }
+                }
                 alloc::format!("{}\n", r.arg)
             }
             ("consent", Some(word)) => {

@@ -453,6 +453,12 @@ pub fn screen_share_target_allowed(owner: &str, image: bool, privileged_caps: bo
     !(image && privileged_caps)
 }
 
+/// The slider's usable range excludes the blanking command sent on sleep.
+#[cfg(any(fogona_retca_dedicated, test))]
+pub fn brightness_preference(value: &str) -> Option<u8> {
+    value.parse().ok().filter(|v| (5..=100).contains(v))
+}
+
 /// Unpair is authorized as a command from Settings, never a general setting.
 pub fn agent_command_setting_allowed(value: &str) -> bool {
     !value.split_once(':').is_some_and(|(_, verb)| verb == "unpair")
@@ -463,6 +469,7 @@ pub fn may(verb: &str, arg: Option<&str>, c: &Caller) -> Result<(), &'static str
     let rule = match (verb, arg) {
         // Where the agent connects: the developer or a system app only.
         ("set", Some("relay" | "stun")) => SYSTEM | USB,
+        ("set", Some("display.brightness")) => SYSTEM,
         ("set", Some("fp.unlock")) => return if (c.settings && c.front && !c.locked) || c.usb { Ok(()) } else { Err("error not allowed\n") },
         ("set", _) => FRONT | SYSTEM | USB,
         // Power off (power.rs): from the app on screen, never past the lock screen.
