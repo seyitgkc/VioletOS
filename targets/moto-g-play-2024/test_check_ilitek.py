@@ -1,6 +1,7 @@
 """Synthetic Android and firmware fixtures. No phone or factory files required."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import build as board
 import check_ilitek as ilitek
 
 
@@ -68,8 +70,8 @@ class Detection(unittest.TestCase):
                 ilitek.check_input(listing)
 
 
-def record(kind, data=b""):
-    body = bytes([len(data), 0, 0, kind]) + data
+def record(kind, data=b"", offset=0):
+    body = bytes([len(data), offset >> 8, offset & 255, kind]) + data
     return b":" + (body + bytes([-sum(body) % 256])).hex().encode() + b"\r\n"
 
 
@@ -138,6 +140,61 @@ class Firmware(unittest.TestCase):
                             z.writestr(ilitek.MEMBER, members[1])
                 with self.assertRaisesRegex(ValueError, "exactly one"):
                     ilitek.verify(path)
+
+
+class TrialImage(unittest.TestCase):
+    def test_corrupt_zip_member_stops_the_image_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ilitek, "CHUNK_SIZE", 7):
+            path = Path(tmp) / "factory.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(ilitek.MEMBER, b"fixture")
+            path.write_bytes(path.read_bytes().replace(b"fixture", b"damaged"))
+            with self.assertRaisesRegex(ValueError, "Cannot read"):
+                ilitek.iram_image(path)
+
+    def test_only_the_ap_data_and_tuning_ranges_reach_the_loader(self):
+        firmware = (record(0, b"AP") + record(2, b"\x10\x00")
+                    + record(0, b"end!", 0x3ffc) + record(0, b"factory test", 0x4000)
+                    + record(2, b"\x20\x00") + record(0, b"data", 0x8000)
+                    + record(0, b"tune", 0xa000) + record(0, b"gesture", 0xb000) + END)
+        expected = bytearray(0x16200)
+        expected[:2] = b"AP"
+        expected[0x13ffc:0x14004] = b"end!data"
+        expected[0x16000:0x16004] = b"tune"
+        with patch.object(ilitek, "read_firmware", return_value=firmware) as read:
+            with self.assertRaisesRegex(ValueError, "Unexpected Ilitek application"):
+                ilitek.iram_image("fixture")
+            with patch.object(ilitek, "IRAM_SHA256", hashlib.sha256(expected).hexdigest()):
+                self.assertEqual(ilitek.iram_image("fixture"), expected)
+                read.return_value = firmware + END
+                with self.assertRaisesRegex(ValueError, "after HEX end"):
+                    ilitek.iram_image("fixture")
+
+    def test_untimed_and_release_builds_refuse_the_option_before_reading_files(self):
+        for release, timeout in (("1", 60), ("", 60), ("0", 0), ("0", -1)):
+            with patch.dict(os.environ, {"VIOLET_RELEASE": release}, clear=True):
+                with self.assertRaisesRegex(SystemExit, "timed developer trial"):
+                    board.build(Path("unused"), ilitek_firmware=Path("missing"), timeout_sec=timeout)
+
+    def test_default_still_requires_chipone_and_trial_rejects_unknown_firmware(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"VIOLET_RELEASE": "0"}, clear=True):
+            out = Path(tmp) / "build"
+            wrong = Path(tmp) / "wrong"
+            wrong.write_bytes(b"wrong firmware")
+            with patch.object(board, "touch_path", return_value=wrong):
+                with self.assertRaisesRegex(ValueError, "Chipone"):
+                    board.build(out, timeout_sec=60)
+            with self.assertRaisesRegex(SystemExit, "Ilitek firmware check failed"):
+                board.build(out, timeout_sec=60, ilitek_firmware=wrong)
+            self.assertFalse(out.exists())
+
+    def test_trial_output_is_separate_from_the_daily_image(self):
+        for options, directory in (([], "fogona"), (["--ilitek-firmware", "fixture"], "fogona-ilitek")):
+            argv = ["build.py", "--no-radio", "--no-gpu", "--timeout-sec", "60", *options]
+            with patch("sys.argv", argv), patch.object(board, "build") as build:
+                board.main()
+                self.assertEqual(build.call_args.args[0], board.REPO / "build/sel4" / directory)
+                self.assertEqual(build.call_args.kwargs["ilitek_firmware"], Path("fixture") if options else None)
 
 
 if __name__ == "__main__":

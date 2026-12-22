@@ -488,6 +488,7 @@ static void wdt_arm(void) {
     logx("loader: wdt bite  ", mmio_r32(AP_WDT + 8ul) & 1u ? bite : 0u);
 }
 
+#ifndef FOGONA_ILITEK
 static u16 cts_crc16(const u8 *data, u32 len) {
     u16 crc = 0;
     for (u32 i = 0; i < len; i++) {
@@ -497,6 +498,7 @@ static u16 cts_crc16(const u8 *data, u32 len) {
     }
     return crc;
 }
+#endif
 
 static int geni_spi_xfer(u64 base, u32 cs, const u8 *tx, u32 txlen, u8 *rx, u32 rxlen) {
     mmio_w32(base + 0x250ul, cs); /* SE_SPI_DEMUX_SEL */
@@ -549,6 +551,10 @@ static int geni_spi_xfer(u64 base, u32 cs, const u8 *tx, u32 txlen, u8 *rx, u32 
     return -1;
 }
 
+#ifdef FOGONA_ILITEK
+#include "ilitek.h"
+static u32 ilitek_pid;
+#else
 static u32 cts_crc32(const u8 *data, u32 len) {
     u32 crc = 0;
     for (u32 i = 0; i < len; i++) {
@@ -608,6 +614,7 @@ static int cts_tcs_read(u64 spi, u16 cmd, u8 *dst, u32 rlen) {
     for (u32 i = 0; i < rlen; i++) dst[i] = rx[i];
     return (got_crc == exp_crc && rx[rlen] == 0) ? 0 : -3;
 }
+#endif
 
 static void fogona_probe_touch_spi(void) {
     /* 1. Enable all 5 QUPv3 wrap0 + se0 SPI0 GCC clocks (voter 0x0147900c |= 0x7c0). */
@@ -628,16 +635,23 @@ static void fogona_probe_touch_spi(void) {
     mmio_w32(0x00503000ul, 0x84u);
     mmio_w32(0x00550000ul, 0x03u);
 
-    /* 3. Reset Chipone ICNL9916C on GPIO 86 (0x00556000): 1(1ms) -> 0(10ms) -> 1(50ms). */
+    /* 3. Reset GPIO 86. The Ilitek and Chipone controllers use different delays. */
     mmio_w32(0x00556000ul, 0x2c0u);
     mmio_w32(0x00556004ul, 2u);
     delay_us(1000);
     mmio_w32(0x00556004ul, 0u);
+#ifdef FOGONA_ILITEK
+    ilitek_pid = 0;
+    delay_us(5000);
+    mmio_w32(0x00556004ul, 2u);
+    delay_us(10000);
+#else
     delay_us(10000);
     mmio_w32(0x00556004ul, 2u);
     delay_us(50000);
+#endif
 
-    /* 4. Initialize QUPv3 SE0 SPI0 (0x04a80000) in FIFO mode, 8-bit, 4.8 MHz. */
+    /* 4. Initialize QUPv3 SE0 SPI0 (0x04a80000) in FIFO mode, 8-bit, 2.4 MHz. */
     u64 spi = 0x04a80000ul;
     u32 fwrev = mmio_r32(spi + 0x068ul);
     logx("touch: geni_fwrev ", fwrev);
@@ -667,6 +681,15 @@ static void fogona_probe_touch_spi(void) {
     mmio_w32(spi + 0x278ul, 0u);
     mmio_w32(spi + 0x614ul, 0u);
 
+#ifdef FOGONA_ILITEK
+    /* Mode 0 only. Never send Chipone's programming sequence on this path. */
+    mmio_w32(spi + 0x224ul, 0u);
+    mmio_w32(spi + 0x230ul, 0u);
+    mmio_w32(spi + 0x2b4ul, 0u);
+    mmio_w32(spi + 0x084ul, 1u);
+    ilitek_pid = ili_boot(spi, touch_fw_blob, touch_fw_blob_end - touch_fw_blob);
+    if (!ilitek_pid) log("touch: Ilitek init failed\n");
+#else
     /* 5. Calibrate MISO sampling edge keeping r2b0=0xc0033f default intact.
      *    Mode 0 (CPHA=0, CPOL=0, r2b4=0) reads exact 0x0099c162 on the first try. */
     const u32 cpha_cfg[4] = { 0u, 1u, 0u, 1u };
@@ -738,6 +761,7 @@ static void fogona_probe_touch_spi(void) {
     logx("touch: tcs_fwver  ", ((u64)(rver == 0) << 32) | fwver);
     logx("touch: tcs_res    ", ((u64)(rxy == 0) << 32) | ((u64)rx_res << 16) | ry_res);
     logx("touch: gpio80_run ", mmio_r32(0x00550004ul));
+#endif
 }
 
 /* SM6225 (Khaje / SM6115) per-GPIO TLMM tile base (verified against pinctrl-sm6115.c):
@@ -1701,6 +1725,15 @@ void loader_main(u64 fdt, u64 entry_ticks, u64 img0, u64 img1) {
 
     /* 1. Zero virtual device + catalog scratch region and install the developer VRK1. */
     fast_zero(SCRATCH_PA, SCRATCH_SIZE);
+#ifdef FOGONA_ILITEK
+    /* Seed the two existing Touch telemetry words after scratch is cleared.
+     * Leave both zero on failure so the service never arms the panel IRQ. */
+    if (ilitek_pid) {
+        volatile u32 *touch = (volatile u32 *)(SCRATCH_PA + 0x6040ul);
+        touch[0] = ilitek_pid;
+        touch[1] = ILI_FW_VERSION;
+    }
+#endif
     fast_zero(NET_PA, NET_SIZE);
 #ifdef FOGONA_DAILY_AUDIO
     /* Publish capability to Audio only if GLINK mapped the PCM pool this boot. */

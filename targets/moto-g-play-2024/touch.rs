@@ -1,10 +1,10 @@
-//! Touch backend for Moto G Play 2024 (fogona, Chipone ICNL9916C on QUPv3 SE0 SPI0).
+//! Touch backend for Moto G Play 2024 (fogona, QUPv3 SE0 SPI0).
 //!
 //! Exports `touch_initialize`, `touch_sample`, and `touch_sample_multi` called by
 //! `services/touch/events.c`.
 //! The loader enables QUPv3 SE0 SPI0 clocks, muxes GPIO 0..3 / GPIO 80 / GPIO 86,
-//! calibrates the GENI SPI MISO sampling edge, uploads the ICNL9916C SRAM firmware,
-//! and boots the touch controller into Normal TCS mode.
+//! and boots either the default Chipone ICNL9916C or a developer-selected
+//! Ilitek ILI9883C. Only the loader has access to reset and firmware.
 //!
 //! At runtime this isolated EL0 service owns only:
 //!   - `0x0900_3000`: TLMM GPIO 80 (touch interrupt, active-low on bit 0 of `+0x04`)
@@ -35,6 +35,13 @@ const SPI_VA: usize = 0x0900_8000;
 
 const X_MAX: u32 = 720;
 const Y_MAX: u32 = 1600;
+
+#[cfg(any(test, fogona_ilitek))]
+#[path = "ilitek.rs"]
+mod ilitek;
+
+// Tracking ID, pixel coordinates, pressure, event (down, move, stay, up).
+type Contact = (u8, u32, u32, u8, u8);
 
 const TCS_RD_ADDR: u8 = 0xf1;
 #[cfg(not(test))]
@@ -126,7 +133,7 @@ impl TouchState {
     }
 
     #[inline(always)]
-    fn slot(info: &[u8; TOUCH_INFO_SIZE], i: usize) -> (u8, u32, u32, u8, u8) {
+    fn slot(info: &[u8; TOUCH_INFO_SIZE], i: usize) -> Contact {
         let base = 2 + i * 7;
         let x = u16::from_le_bytes([info[base + 1], info[base + 2]]) as u32;
         let y = u16::from_le_bytes([info[base + 3], info[base + 4]]) as u32;
@@ -139,18 +146,19 @@ impl TouchState {
         (f.x, f.y, f.down)
     }
 
-    /// Update primary single-pointer and up to `MAX_MT` active multi-touch contacts
-    /// from one 112-byte ICNL9916C packet.
-    ///
+    fn apply_multi(&mut self, info: &[u8; TOUCH_INFO_SIZE]) -> TouchFrame {
+        let num = (info[1] as usize).min(10);
+        self.apply_contacts((0..num).map(|i| Self::slot(info, i)))
+    }
+
+    /// Update primary single-pointer and up to `MAX_MT` multi-touch contacts.
     /// Preserves lift (`ev == 4`) coordinates and avoids letting a stationary
     /// resting finger (`ev == 3`) shadow a new `DOWN` (`ev == 1`) or hijack
     /// pointer focus after the swiping finger releases.
-    fn apply_multi(&mut self, info: &[u8; TOUCH_INFO_SIZE]) -> TouchFrame {
-        let num = (info[1] as usize).min(10);
+    fn apply_contacts(&mut self, contacts: impl Iterator<Item = Contact> + Clone) -> TouchFrame {
         let mut active_mask = 0u16;
         let mut present_mask = 0u16;
-        for i in 0..num {
-            let (id, _, _, _, ev) = Self::slot(info, i);
+        for (id, _, _, _, ev) in contacts.clone() {
             // Only continuous non-UP, non-DOWN contacts keep an old suppression alive;
             // lifting (`ev == 4`), vanishing, or a fresh `DOWN` (`ev == 1`) clears it.
             if ev == 2 || ev == 3 {
@@ -174,8 +182,7 @@ impl TouchState {
         let mut any_down = false;
         let mut seen = [false; 16];
         for pass_down in [true, false] {
-            for i in 0..num {
-                let (id, x, y, p, ev) = Self::slot(info, i);
+            for (id, x, y, p, ev) in contacts.clone() {
                 let is_down = matches!(ev, 1..=3);
                 if (pass_down && !is_down) || (!pass_down && ev != 4) {
                     continue;
@@ -215,7 +222,7 @@ impl TouchState {
             }
         }
 
-        let (px, py, pdown, handoff_up) = self.apply_primary(info, num, active_mask);
+        let (px, py, pdown, handoff_up) = self.apply_primary(contacts, active_mask);
         self.any_down = any_down;
         self.slots = slots;
         self.slot_count = count;
@@ -233,15 +240,13 @@ impl TouchState {
 
     fn apply_primary(
         &mut self,
-        info: &[u8; TOUCH_INFO_SIZE],
-        num: usize,
+        contacts: impl Iterator<Item = Contact> + Clone,
         active_mask: u16,
     ) -> (u32, u32, bool, Option<(u32, u32)>) {
         if let Some(aid) = self.active_id.filter(|_| self.last_down) {
             let mut found: Option<(u32, u32, u8)> = None;
             let mut other_down: Option<(u8, u32, u32)> = None;
-            for i in 0..num {
-                let (id, x, y, _, ev) = Self::slot(info, i);
+            for (id, x, y, _, ev) in contacts.clone() {
                 if id == aid && found.is_none() {
                     found = Some((x, y, ev));
                 } else if id != aid && ev == 1 && other_down.is_none() {
@@ -299,8 +304,7 @@ impl TouchState {
         self.last_down = false;
 
         let mut picked: Option<(u8, u32, u32, u8)> = None;
-        for i in 0..num {
-            let (id, x, y, _, ev) = Self::slot(info, i);
+        for (id, x, y, _, ev) in contacts {
             if (Self::id_bit(id) & self.suppressed) != 0 {
                 continue;
             }
@@ -503,10 +507,10 @@ fn tcs_read_2cs(cmd: u16, out: &mut [u8]) -> bool {
     true
 }
 
-#[cfg(not(test))]
-fn read_touch_packet(force_coords: bool) -> Option<TouchFrame> {
+#[cfg(not(any(test, fogona_ilitek)))]
+fn read_controller(state: &mut TouchState, force_coords: bool) -> Option<TouchFrame> {
     let mut info = [0u8; TOUCH_INFO_SIZE];
-    let active_down = unsafe { (*(&raw const STATE)).any_down };
+    let active_down = state.any_down;
     // Use the proven 2-CS protocol (matching loader.c cts_tcs_read) rather than
     // single-CS TX_RX, retrying coordinates (0x4103) once after a brief turnaround
     // settle before falling back to status (0x4125).
@@ -520,17 +524,26 @@ fn read_touch_packet(force_coords: bool) -> Option<TouchFrame> {
     } else {
         tcs_read_2cs(CMD_TP_DATA_STATUS_RO, &mut info)
     };
-    if !ok {
+    ok.then(|| state.apply_multi(&info))
+}
+
+#[cfg(all(not(test), fogona_ilitek))]
+fn read_controller(state: &mut TouchState, _force_coords: bool) -> Option<TouchFrame> {
+    ilitek::sample(state, geni_spi_xfer)
+}
+
+#[cfg(not(test))]
+fn read_touch_packet(force_coords: bool) -> Option<TouchFrame> {
+    let Some(frame) = read_controller(unsafe { &mut *(&raw mut STATE) }, force_coords) else {
         unsafe {
             ERR_READS = ERR_READS.wrapping_add(1);
             telem_set(3, ERR_READS);
         }
         return None;
-    }
+    };
     unsafe {
         OK_READS = OK_READS.wrapping_add(1);
         telem_set(2, OK_READS);
-        let frame = (*(&raw mut STATE)).apply_multi(&info);
         telem_set(5, frame.x);
         telem_set(6, frame.y);
         telem_set(7, if frame.down { 1 } else { 0 });
@@ -608,6 +621,15 @@ pub extern "C" fn touch_initialize(error: *mut u8) {
         telem_set(0, 0xdead_0001);
         return;
     }
+    #[cfg(fogona_ilitek)]
+    let ready = ilitek::ready(rd32(TELEM_VA), rd32(TELEM_VA + 4));
+    #[cfg(not(fogona_ilitek))]
+    let ready = chipone_ready();
+    unsafe { READY = ready; }
+}
+
+#[cfg(not(any(test, fogona_ilitek)))]
+fn chipone_ready() -> bool {
     let mut idb = [0u8; 2];
     let mut verb = [0u8; 2];
     let id_ok = tcs_read_2cs(CMD_INFO_CHIP_FW_ID_RO, &mut idb);
@@ -616,11 +638,7 @@ pub extern "C" fn touch_initialize(error: *mut u8) {
     let fwver = u16::from_le_bytes(verb) as u32;
     telem_set(0, if id_ok { fwid } else { 0xeeee_0000 | fwid });
     telem_set(1, if ver_ok { fwver } else { 0xeeee_0000 | fwver });
-    if id_ok && fwid != 0 && fwid != 0xffff {
-        unsafe {
-            READY = true;
-        }
-    }
+    id_ok && fwid != 0 && fwid != 0xffff
 }
 
 #[cfg_attr(test, allow(dead_code))]
@@ -693,7 +711,10 @@ fn sample_frame(liveness_irq: bool) -> Option<TouchFrame> {
     if unsafe { READY } {
         let irq_low = (rd32(GPIO80_VA + 0x04) & 1) == 0;
         let irq_latched = (rd32(GPIO80_VA + 0x0c) & 1) != 0;
-        if liveness_irq && !unsafe { (*(&raw const STATE)).any_down } && !irq_low && !irq_latched {
+        // Ilitek has no Chipone-style idle status query. In polling mode
+        // wait for a report before clocking the first SPI transaction.
+        let idle = !irq_low && !irq_latched && !unsafe { (*(&raw const STATE)).any_down };
+        if idle && (liveness_irq || cfg!(fogona_ilitek)) {
             return Some(cached_state_frame());
         }
         if irq_low {

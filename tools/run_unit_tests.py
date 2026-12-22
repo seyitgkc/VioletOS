@@ -1695,6 +1695,7 @@ def build_dag(jobs: int, rustc_bin: Path, cargo_bin: Path, cc_bin: str, cas: Com
         ("ellis_park", ["targets/moto-g-pure/test_ellis_park.c"], "build/tests/bootchain/ellis-park", [*sys_c_flags, "-Werror", "-pthread"]),
         ("radio_memory", ["targets/moto-g-pure/test_radio_memory.c"], "build/tests/bootchain/radio-memory", ["-std=c11", "-Wall", "-Wextra", "-Werror"]),
         ("fogona_mmu", ["targets/moto-g-play-2024/test_fg_mmu.c"], "build/tests/bootchain/fogona-mmu", ["-std=c11", "-Wall", "-Wextra", "-Werror"]),
+        ("fogona_ilitek", ["targets/moto-g-play-2024/test_ilitek.c"], "build/tests/bootchain/fogona-ilitek", ["-std=c11", "-Wall", "-Wextra", "-Werror"]),
     ]
     for name, srcs, outp, flags in c_tests:
         add_cc_test(dag, cas, cc_bin, name, [REPO / s for s in srcs], REPO / outp, flags)

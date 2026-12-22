@@ -15,6 +15,7 @@ CHUNK_SIZE = 134213720
 CHUNK_SHA256 = "2b35e529e73ac4abd65ce1a27271238bdf0225dbc976d2274f2b86e8027ee6ec"
 FIRMWARE_SIZE = 518645
 FIRMWARE_SHA256 = "737a407c7618c6ba76b2e9f159716ca012916e90e52b0596621128f4a4b80cf2"
+IRAM_SHA256 = "dbdb007da6e7a103af5b9c12494405a019cb18cf7c9e2f580538c5fd7e8c56fd"
 # RETCA U1TFS34.100-35-14-1-23 only. vendor_a starts at super sector 10205184.
 # ILITEK_FW_TXD_9883C occupies 60 contiguous EROFS blocks starting at block 25557.
 OFFSET = 0x478F040
@@ -58,12 +59,11 @@ def detect(serial):
     check_input(fields[2])
 
 
-def check_hex(data):
+def hex_records(data):
     """Check lengths and checksums, including Ilitek's AF and B0 records."""
-    counts = Counter()
-    payload = 0
+    ended = False
     for number, line in enumerate(data.splitlines(), 1):
-        if counts[1]:
+        if ended:
             raise ValueError("Data after HEX end record")
         if not line.startswith(b":") or not 11 <= len(line) <= 521:
             raise ValueError(f"Malformed HEX record at line {number}")
@@ -74,13 +74,21 @@ def check_hex(data):
         if len(record) != record[0] + 5 or sum(record) % 256:
             raise ValueError(f"Bad HEX length or checksum at line {number}")
         kind = record[3]
+        ended = kind == 1
+        if ended and record != bytes.fromhex("00000001FF"):
+            raise ValueError("Invalid HEX end record")
+        yield kind, int.from_bytes(record[1:3], "big"), record[4:-1]
+    if not ended:
+        raise ValueError("Missing HEX end record")
+
+
+def check_hex(data):
+    counts = Counter()
+    payload = 0
+    for kind, _, body in hex_records(data):
         counts[kind] += 1
         if kind == 0:
-            payload += record[0]
-        elif kind == 1 and record != bytes.fromhex("00000001FF"):
-            raise ValueError("Invalid HEX end record")
-    if not counts[1]:
-        raise ValueError("Missing HEX end record")
+            payload += len(body)
     return counts, payload
 
 
@@ -113,10 +121,10 @@ def verify_chunk(stream):
     data = decompress(blocks)
     if len(data) != FIRMWARE_SIZE or hashlib.sha256(data).hexdigest() != FIRMWARE_SHA256:
         raise ValueError("Unexpected ILITEK_FW_TXD_9883C firmware")
-    return check_hex(data)
+    return data
 
 
-def verify(path):
+def read_firmware(path):
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             entries = [entry for entry in archive.infolist() if entry.filename == MEMBER]
@@ -128,6 +136,34 @@ def verify(path):
         raise ValueError(f"Expected the RETCA -23 factory ZIP or its {MEMBER}")
     with path.open("rb") as stream:
         return verify_chunk(stream)
+
+
+def verify(path):
+    return check_hex(read_firmware(path))
+
+
+def iram_image(path):
+    """Pack only the three application blocks, including their trailing CRCs."""
+    # Fixed AF ranges in the pinned -23 file. Skip the factory test program
+    # at 0x14000 and the gesture program at 0x2b000. The loader owns the B0
+    # destinations, so a HEX file never supplies addresses to the SPI writer.
+    try:
+        firmware = read_firmware(path)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
+        raise ValueError(f"Cannot read {MEMBER} from the factory ZIP") from exc
+    image = bytearray(0x2a200)
+    base = 0
+    for kind, offset, body in hex_records(firmware):
+        if kind == 2:  # Intel HEX extended segment, in 16-byte paragraphs.
+            base = int.from_bytes(body, "big") << 4
+        elif kind == 0:
+            start = base + offset
+            if start + len(body) <= len(image):
+                image[start:start + len(body)] = body
+    packed = bytes(image[:0x14000] + image[0x28000:0x2a200])
+    if hashlib.sha256(packed).hexdigest() != IRAM_SHA256:
+        raise ValueError("Unexpected Ilitek application, data or tuning block")
+    return packed
 
 
 def main():

@@ -372,14 +372,23 @@ def usb_test_defines(environ):
     return ["-DFOGONA_USB_TEST_PROMPTS"]
 
 
-def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmware=None, speaker_acdb=None, speaker_profile=None, audio_bench=False, cores=8, fp_probe=False, fp_service=False, fp_radio_raw=None, gpu_firmware=None, gpu_zap_dir=None, ipa_firmware=None, firmware_source="ufs", allow_any_signed_modem=True, initfs_layout="auto"):
+def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmware=None, speaker_acdb=None, speaker_profile=None, audio_bench=False, cores=8, fp_probe=False, fp_service=False, fp_radio_raw=None, gpu_firmware=None, gpu_zap_dir=None, ipa_firmware=None, firmware_source="ufs", allow_any_signed_modem=True, initfs_layout="auto", ilitek_firmware=None):
     usb_test = usb_test_defines(os.environ)
     usb_host = os.environ.get("VIOLET_FOGONA_USB_HOST") == "1"
     if usb_host:
         if os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0 or usb_test:
             raise SystemExit("USB host requires a timed developer trial without USB test prompts")
-    touch_fw_path = touch_path()
-    touch_bytes = require_touch(touch_fw_path)
+    ilitek = ilitek_firmware is not None
+    if ilitek:
+        if os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0:
+            raise SystemExit("Ilitek touch requires a timed developer trial (VIOLET_RELEASE=0 and --timeout-sec > 0)")
+        try:
+            touch_bytes = module("check_ilitek", HERE / "check_ilitek.py").iram_image(ilitek_firmware)
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f"Ilitek firmware check failed. {exc}") from exc
+    else:
+        touch_fw_path = touch_path()
+        touch_bytes = require_touch(touch_fw_path)
     if firmware_source not in ("ufs", "embed"):
         raise ValueError(f"unsupported firmware_source: {firmware_source!r}")
     if initfs_layout not in ("auto", "image", "ramdisk"):
@@ -394,6 +403,9 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
 
     out.mkdir(parents=True, exist_ok=True)
     out = out.resolve()
+    if ilitek:
+        touch_fw_path = out / "ilitek-iram.bin"
+        touch_fw_path.write_bytes(touch_bytes)
 
     rustc = find_rustc("aarch64-unknown-none")
     host_rustc = find_rustc("aarch64-unknown-linux-musl")
@@ -505,6 +517,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
         REPO, out, cc, common, incs, rustc, shims,
         storage_backend=HERE / "storage.rs", target="fogona",
         touch_backend=HERE / "touch.rs", power_backend=HERE / "power.rs",
+        fogona_ilitek=ilitek,
         radio_backend=HERE / "radio.rs", radio_objects=radio_objects,
         audio_backend=HERE / "audio.rs" if daily_audio else None,
         camera_backend=HERE / "camera.rs",
@@ -622,7 +635,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
                 shutil.copy2(built_gputest, out / "gputest")
 
     # 4. Link the fogona ARM64 Image loader embedding kernel.elf, root.bin, initfs.cpio, vrk.bin,
-    #    and the Chipone ICNL9916C SRAM touch firmware.
+    #    and the selected controller's RAM firmware.
     vrk_path = out / "vrk.bin"
     make_vrk(vrk_path)
     touch_fw_inc = f'touch_fw_blob: .incbin "{touch_fw_path}"\ntouch_fw_blob_end:\n'
@@ -789,6 +802,8 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
         f"-DVIOLET_CORES={cores}",
         f"-DROOT_PA={ROOT_PA:#x}ul", f"-DROOT_BYTES={ROOT_BYTES:#x}ul", f"-DROOT_ENTRY={root_entry:#x}ul",
     ]
+    if ilitek:
+        loader_flags.append("-DFOGONA_ILITEK")
     if wlan_firmware is not None:
         loader_flags += ["-DFOGONA_WLAN_LOADER", "-I", wlan]
     if use_ufs_fw:
@@ -932,7 +947,9 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out", type=Path, default=REPO / "build/sel4/fogona")
+    p.add_argument("--out", type=Path)
+    p.add_argument("--ilitek-firmware", type=Path,
+                   help="experimental ILI9883C timed developer build using a RETCA -23 ZIP or super.img_sparsechunk.39")
     p.add_argument("--cores", type=int, default=int(os.environ.get("VIOLET_CORES", "8")),
                    help="CPU core count for seL4 SMP (1..8, default: VIOLET_CORES or 8)")
     p.add_argument("--timeout-sec", type=int, default=0,
@@ -962,6 +979,8 @@ def main():
     p.add_argument("--initfs-layout", choices=("auto", "image", "ramdisk"), default="auto",
                    help="place initfs.cpio in Image when below 0x44bdf000 (auto, default), force image, or boot v4 ramdisk (for OTA / stubbed init_boot)")
     args = p.parse_args()
+    if args.out is None:
+        args.out = REPO / "build/sel4" / ("fogona-ilitek" if args.ilitek_firmware else "fogona")
     if not 1 <= args.cores <= 8:
         p.error("--cores must be between 1 and 8")
     if args.no_gpu and (args.gpu_firmware is not None or args.gpu_zap_dir is not None):
@@ -991,7 +1010,7 @@ def main():
                 if args.gpu_zap_dir is None and zap_dir != cand:
                     args.gpu_zap_dir = zap_dir
                 break
-    build(args.out, timeout_sec=args.timeout_sec, skip_initfs=args.skip_initfs, wlan_firmware=args.wlan_firmware, audio_firmware=args.audio_firmware, speaker_acdb=args.speaker_acdb, speaker_profile=args.speaker_profile, audio_bench=args.audio_bench, cores=args.cores, fp_probe=args.fp_probe, fp_service=args.fp_service, fp_radio_raw=args.fp_radio_raw, gpu_firmware=args.gpu_firmware, gpu_zap_dir=args.gpu_zap_dir, ipa_firmware=args.ipa_firmware, firmware_source=args.firmware_source, allow_any_signed_modem=args.allow_any_signed_modem, initfs_layout=args.initfs_layout)
+    build(args.out, timeout_sec=args.timeout_sec, skip_initfs=args.skip_initfs, wlan_firmware=args.wlan_firmware, audio_firmware=args.audio_firmware, speaker_acdb=args.speaker_acdb, speaker_profile=args.speaker_profile, audio_bench=args.audio_bench, cores=args.cores, fp_probe=args.fp_probe, fp_service=args.fp_service, fp_radio_raw=args.fp_radio_raw, gpu_firmware=args.gpu_firmware, gpu_zap_dir=args.gpu_zap_dir, ipa_firmware=args.ipa_firmware, firmware_source=args.firmware_source, allow_any_signed_modem=args.allow_any_signed_modem, initfs_layout=args.initfs_layout, ilitek_firmware=args.ilitek_firmware)
 
 
 if __name__ == "__main__":

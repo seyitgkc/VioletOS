@@ -164,7 +164,7 @@ def package_image(data, skip_bss_at=None):
     return code[5], image
 
 
-def components(repo, out, cc, common, incs, rustc, objects, only=None, selected=None, storage_backend=None, target="qemu", touch_backend=None, power_backend=None, radio_backend=None, radio_objects=(), audio_backend=None, camera_backend=None, fingerprint_backend=None, fingerprint_objects=(), gpu_backend=None):
+def components(repo, out, cc, common, incs, rustc, objects, only=None, selected=None, storage_backend=None, target="qemu", touch_backend=None, power_backend=None, radio_backend=None, radio_objects=(), audio_backend=None, camera_backend=None, fingerprint_backend=None, fingerprint_objects=(), gpu_backend=None, fogona_ilitek=False):
     from package_format import package_abi, radio_abi
     # The architecture comes from VIOLET_ARCH (violet_arch.py): aarch32 unless set.
     # It decides the Rust target, the link, and the architecture recorded in
@@ -448,6 +448,7 @@ def components(repo, out, cc, common, incs, rustc, objects, only=None, selected=
             *(["--cfg", "fogona_dsp_protect"] if audio_backend and target == "fogona" and name == "audio" else []),
             *(["--cfg", "fogona_slot_health"] if target == "fogona" and name == "storage" else []),
             *(["--cfg", "fogona_power"] if target == "fogona" and name == "power" else []),
+            *(["--cfg", "fogona_ilitek"] if fogona_ilitek and target == "fogona" and name == "touch" else []),
             *(["--cfg", "fogona_usb_status"] if target == "fogona" and name == "open" else []),
             *(["--cfg", "fogona_wlan"] if radio_objects and name in ("radio", "launcher") else []),
             *(["--cfg", "moto_touch_assets"] if target == "moto" and name == "touch" else []),

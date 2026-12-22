@@ -14,8 +14,8 @@ Settings can scan for Wi-Fi and reconnect to a saved WPA2-Personal network. A Vi
 ## Identify an Ilitek touchscreen on stock Android
 
 An XT2413-2 can ship with different touch controllers. Both the RETUS and
-RETCA factory device trees describe several panels. The build and installer
-still target the RETUS handset with Chipone touch. These two independent
+RETCA factory device trees describe several panels. The default build and
+installer still target the RETUS handset with Chipone touch. These two independent
 checks leave the phone and build inputs unchanged.
 
 With USB debugging authorized, run this from the repository root.
@@ -44,6 +44,45 @@ The check pins the SHA-256 of that member and of the 518,645-byte
 records, including five AF and two B0 records, and reports 184,320 data bytes.
 It never invokes ADB or writes firmware. A match verifies only this file,
 leaving the rest of the archive and the handset's boot compatibility unverified.
+
+### Experimental Ilitek driver
+
+This developer build is for testing the TXD ILI9883C protocol. It has been
+cross-compiled and tested with simulated SPI transfers. It has yet to boot on
+an Ilitek handset. RETCA installation, storage layout and recovery remain
+outside the scope of this driver.
+
+After the standard [build prerequisites](../../README.md) and the checks
+above, build the image locally with the same Python environment as `verify`.
+
+```sh
+VIOLET_RELEASE=0 VIOLET_UPDATE_URL="" python3 targets/moto-g-play-2024/build.py \
+  --no-radio --no-gpu --timeout-sec 60 --ilitek-firmware /path/to/retca-23.zip
+```
+
+The option also accepts the uncompressed sparse chunk. It requires a positive
+timeout and an explicit developer build. The default output for this option
+is `build/sel4/fogona-ilitek/boot.img`. Keep the image and extracted files
+local. They contain factory firmware. Omitting the option keeps the normal
+Chipone firmware checks and output directory.
+
+The build pins the 90,624-byte application image separately from the original
+HEX file. The application, data and tuning blocks start in controller RAM at
+`0x00000`, `0x20200` and `0x20000` respectively. The loader checks for a
+`0x9883` family ID, writes only these blocks, reads every byte back and
+restarts the controller from RAM. It publishes the PID and firmware version
+to Touch only after a matching `0x84280400` reply. Zero values leave hardware
+sampling off. A family match alone cannot establish the panel revision.
+
+The firmware's report metadata selects 72-byte high-resolution packets
+(`0x5b`), with ten slots and raw axes from 0 through 2047. Touch checks the
+SPI acknowledgement and packet checksum before updating contacts. It scales
+to 720 × 1600 and uses the same pointer tracking and six-contact service
+limit as Chipone. The two protocols are selected at build time.
+
+Protocol reference — Motorola's [Ilitek v3 driver](https://github.com/MotorolaMobilityLLC/motorola-kernel-modules/tree/df9767e77a5450c421538e323dccb1d5213aa50a/drivers/input/touchscreen/ilitek_v3_mmi),
+particularly `ilitek_v3_hostdl.c`, `ilitek_v3_ic.c`, `ilitek_v3_spi.c`
+and `ilitek_v3_touch.c`.
 
 ## Scanout and the beam
 

@@ -17,6 +17,9 @@ macro_rules! log {
 
 #[path = "../../runtime/protocol.rs"]
 pub mod protocol;
+/// Both Play touch controllers, with SPI reports supplied in memory.
+#[path = "../../targets/moto-g-play-2024/touch.rs"]
+mod fogona_touch;
 #[path = "../../services/storage/tests/testdisk.rs"]
 pub mod testdisk;
 #[path = "../../services/storage/blockdev.rs"]
