@@ -20,6 +20,9 @@ pub mod protocol;
 /// Both Play touch controllers, with SPI reports supplied in memory.
 #[path = "../../targets/moto-g-play-2024/touch.rs"]
 mod fogona_touch;
+/// The Play's PMIC input bits and optional RAM trial counters.
+#[path = "../../targets/moto-g-play-2024/volume_keys.rs"]
+mod fogona_volume_keys;
 #[path = "../../services/storage/tests/testdisk.rs"]
 pub mod testdisk;
 #[path = "../../services/storage/blockdev.rs"]

@@ -994,6 +994,19 @@ USB status exposes `audio_volume` (0–15) and `volume_keys` (valid bit 2,
 Up bit 0, Down bit 1). On the Moto, two Up presses and a Down press moved
 the level from 12 to 13 to 14 and back to 13.
 
+While a physical key is pressed, the status bar briefly shows the audio
+level in place of the clock. Settings › Sound and touch follows the same
+level and provides **Play test sound**. Start at a low level and tap the
+row to hear a short chime. The chime uses the current output route.
+
+For a timed RETCA RAM trial, enable USB access on the handset. In the
+status report, `volume_up_edges` and `volume_down_edges` count sampled
+presses independently of slider changes. A hold can move the volume
+several steps for a single counted press. Compare each counter with
+`audio_volume` while leaving the slider alone, then check `audio_frames`
+and `audio_errors` when playing the chime. Confirm audibility on the
+handset. The counters last only for the current boot.
+
 ## Physical speaker bring-up
 
 The RETUS device tree and stock Android identify two Awinic amplifiers on
