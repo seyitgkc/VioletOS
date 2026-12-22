@@ -11,6 +11,40 @@ the interpreter. When updating an older checkout, build once without
 
 Settings can scan for Wi-Fi and reconnect to a saved WPA2-Personal network. A VioletOS-only first install uses `violetdata` and the physical `userdata` partition together, with 10 GB for installed apps and the remainder for encrypted files and saved Wi-Fi. The smaller dual-boot layout keeps all three on `violetdata`. See [Storage](#storage). See the [migration procedure and handset verification](storage-migration.md) and [port rebase notes](../../docs/fogona-rebase.md).
 
+## Identify an Ilitek touchscreen on stock Android
+
+An XT2413-2 can ship with different touch controllers. Both the RETUS and
+RETCA factory device trees describe several panels. The build and installer
+still target the RETUS handset with Chipone touch. These two independent
+checks leave the phone and build inputs unchanged.
+
+With USB debugging authorized, run this from the repository root.
+
+```sh
+python3 targets/moto-g-play-2024/check_ilitek.py detect
+```
+
+By default ADB selects the only USB device. Use `detect --serial SERIAL` to
+select one explicitly. The tool checks the board and SKU, then reads the
+input capabilities with `getevent -ilp`. A match requires one direct
+multitouch device named `ILITEK_TDDI` on SPI with 720 × 1600 coordinates.
+The factory overlay associates this driver with TXD ILI9883C. Android's
+input descriptor alone cannot confirm the exact panel revision.
+
+To verify firmware offline, use Python with the [factory extraction](#factory-zip-and-extracted-firmware)
+`lz4` dependency. Supply a local XT2413-2 RETCA Android 14
+`U1TFS34.100-35-14-1-23` ZIP or its uncompressed `super.img_sparsechunk.39`.
+
+```sh
+python3 targets/moto-g-play-2024/check_ilitek.py verify /path/to/retca-23.zip
+```
+
+The check pins the SHA-256 of that member and of the 518,645-byte
+`/vendor/firmware/ILITEK_FW_TXD_9883C` inside it. It checks all 11,531 HEX
+records, including five AF and two B0 records, and reports 184,320 data bytes.
+It never invokes ADB or writes firmware. A match verifies only this file,
+leaving the rest of the archive and the handset's boot compatibility unverified.
+
 ## Scanout and the beam
 
 The panel reads the one bootloader framebuffer (0x5c000000) in video mode: the stock device tree's fogona panels are 720 × 1600 at 60 Hz with a dynamic 90 Hz made by the vertical front porch (icnl9916c: 2904 lines a frame, rows on lines 36..1636; nt36528 2851; ili9883c 2994), so rows 0..1599 take about 9.2 ms and the blanking about 7.5 ms. Display maps it cached (`FOGONA_CACHED_SCANOUT`), cleans and invalidates every row it writes, and drops what its cache may hold of rows after each GPU copy into scanout ([scanout_cache.rs](scanout_cache.rs)); it was Device memory, about 230 MB/s for the processor's writes. The supervisor maps the display engine's DSI timing engine (MDSS INTF_1, 0x05e6b800: `qcom,sde-intf-off` and dsi_ctrl0's `mdp_intf_base`) read-only into the Open Runtime (0x09804000) and Display (0x09824000) and, if the bootloader left its counters off and the timing registers describe this panel, turns them on (`FRAME_LINE_COUNT_EN`, the one write; the USB status report's `intf_state`). [intf_beam.rs](intf_beam.rs) believes the line counter only after a 4 ms burst of reads and three later reads agree with the registers' lines a frame; the Open Runtime then holds a present whose rows contain the beam (runtime/open/scanout.rs) and logs `scanout: beam on: …`, or `scanout: beam refused: …` and presents as before. The engine starts fetching a frame before its row 0 is sent, at the sync pulse's start or, with programmable fetch (`PROG_FETCH_START`), earlier in the front porch: the rule counts its margins from there (`fetch_row`; the log's "from N lines before row 0"), so a copy begun late in the blanking has written the top rows before they are read. With the beam on, the runtime cleans a frame's rows to memory before it reads the beam and tells Display (SCREEN_SHOW data[1]) only when every row of the surface is in memory ([surface_clean.rs](surface_clean.rs)): Display keeps that word for the surface and may copy any of its rows with the GPU later. `VIOLET_FOGONA_BEAM=0` and `VIOLET_FOGONA_CACHED_SCANOUT=0` build without either. Host tests: `rustc --edition=2021 --test -O targets/moto-g-play-2024/test_intf_beam.rs -o build/tests/intf_beam && build/tests/intf_beam` (with `--ignored --nocapture` for the costs on the Mac).
