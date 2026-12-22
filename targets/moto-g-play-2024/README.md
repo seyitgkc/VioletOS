@@ -50,7 +50,8 @@ leaving the rest of the archive and the handset's boot compatibility unverified.
 This developer build tests the TXD ILI9883C protocol. On one Canadian
 XT2413-2 running RETCA -23, a 60-second trial with storage disabled reached
 Home and responded to touch. The loader verified the firmware readback
-and version. RETCA installation and recovery remain untested.
+and version. The [Canadian single-slot developer image](#canadian-single-slot-developer-image)
+also started successfully from storage on this unit. Restoring Android remains untested.
 
 After the standard [build prerequisites](../../README.md) and the checks
 above, build the image locally with the same Python environment as `verify`.
@@ -124,6 +125,14 @@ the side sensor and check `fp_state` and `fp_touch_seq` with
 `fogona-host status`. This tests contact detection without enrolling a finger.
 
 ### Canadian single-slot developer image
+
+On one Canadian phone the installed image started twice on slot B. The
+first stored boot marked B successful. Fastboot confirmed it, and the next
+boot reported an already successful slot. Both boots mounted the data
+volume and reconnected to Wi-Fi with USB access preserved. A note from
+the storage-enabled trial remained visible on the second stored boot.
+Slot A was already marked unbootable and was left inactive. This is a
+single-device result. There is no signed release or dual-slot acceptance.
 
 The local `--retca-dedicated` option is specific to the 64 GB XT2413-2
 RETCA -23 with ILI9883C. It uses the same pinned inputs as the peripheral
