@@ -311,6 +311,32 @@ fn time(p: &mut Pen<impl Hardware>, minute: u32, ink: u32) {
     }
 }
 
+/// A speaker, level track and number within the clock's inset. Leave the
+/// microphone and camera lamps (x >= 184) completely clear.
+#[cfg(band_over_app)]
+fn volume(p: &mut Pen<impl Hardware>, level: u32, ink: u32) {
+    let x = INSET;
+    p.rect(x, 27, 7, 10, ink);
+    for row in 0..22 {
+        let inset = row.min(21 - row).min(7);
+        p.rect(x + 13 - inset, 21 + row, 3 + inset, 1, ink);
+    }
+    let start = x + 25;
+    for y in 27..37 {
+        let Some((left, row)) = p.span(y, start, start + 60) else { continue };
+        for (i, pixel) in row.iter_mut().enumerate() {
+            let dx = left + i as u32 - start;
+            let a = round_cover(0., 27., 60., 10., 5., 5., dx as f32 + 0.5, y as f32 + 0.5);
+            *pixel = mix(*pixel, ink, if dx < level * 4 { a } else { a * 0.25 });
+        }
+    }
+    let mut pen = (x + 94) * 16;
+    for digit in [level / 10, level % 10].into_iter().skip(usize::from(level < 10)) {
+        glyph_over(p, TIME_AT + digit as usize * TIME_W * TIME_H, TIME_W, TIME_H, (pen + 8) / 16, GAP, ink, 256);
+        pen += TIME_ADV;
+    }
+}
+
 /// How much of the pixel whose middle is (cx, cy) lies inside the box (x, y, w, h) whose left
 /// corners are round by `rl` and right ones by `rr`.
 fn round_cover(x: f32, y: f32, w: f32, h: f32, rl: f32, rr: f32, cx: f32, cy: f32) -> f32 {
@@ -398,7 +424,7 @@ fn signal(p: &mut Pen<impl Hardware>, right: f32, lit: u32, ink: u32) {
 
 /// The band over the app's own pixels (no ground of its own): the time, then from the battery
 /// leftwards Wi-Fi, the mobile signal and "LTE" or "No SIM" (Faceplate bars.js FpBand, 9 December),
-/// and the battery (status bits 0..16 the minute of the day, 16 Wi-Fi linked, 17 a battery,
+/// and the battery (status bits 0..11 the minute of the day, 11..16 volume, 16 Wi-Fi linked, 17 a battery,
 /// 18..25 its charge, 25..28 cellular signal/bars [0=hidden, 1..5=0..4 bars], 28 LTE, 29
 /// charging, 30 no SIM, 31 valid; runtime/open/trusted_ui.rs), the lamps, or while the agent's
 /// voice is live its bars, in `ink`. `studio`: in Studio's print, its battery round at its ends
@@ -421,7 +447,13 @@ pub fn paint_header(p: &mut Pen<impl Hardware>, status: u32, indicators: u32, vo
     if voice.active {
         voice_corners::paint(p, voice, ink, palette.left, palette.accent);
     } else if status & (1 << 31) != 0 {
-        time(p, (status & 0xffff).min(1439), adapt(palette.left));
+        #[cfg(band_over_app)]
+        if status & crate::protocol::BAND_VOLUME != 0 {
+            volume(p, (status >> crate::protocol::BAND_VOLUME_SHIFT) & 15, adapt(palette.left));
+        }
+        if !cfg!(band_over_app) || status & crate::protocol::BAND_VOLUME == 0 {
+            time(p, (status & 0x7ff).min(1439), adapt(palette.left));
+        }
         // each thing 8 left of the one after it (the band's gap), from the battery's left end
         // (as wide as its figure)
         let (bat_x, ..) = battery_box_in((status >> 18) & 0x7f, status & ST_CHARGING != 0, studio);

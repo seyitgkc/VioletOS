@@ -169,6 +169,18 @@ impl App {
         }
     }
 
+    // A hardware button can change the level while the slider is idle.
+    // Reading Audio's snapshot avoids a full refresh of unrelated services.
+    fn refresh_volume(&mut self) -> bool {
+        let reply = violet::sys("volume");
+        let Some(level) = reply.trim().strip_prefix("volume=").and_then(|s| s.parse::<i32>().ok()) else { return false };
+        if !(0..=15).contains(&level) || self.status.volume == level {
+            return false;
+        }
+        self.status.volume = level;
+        true
+    }
+
     fn refresh(&mut self) {
         self.status = status();
         if self.status.screen_save_failed {
@@ -216,7 +228,15 @@ impl App {
                 if violet::sys("vpn stop").trim() != "ok" { self.menu.tell("Could not disconnect VPN", ""); }
                 self.refresh();
             }
-            Action::Sound => self.refresh(),
+            Action::Sound => { self.refresh_volume(); }
+            Action::TestSound => {
+                self.refresh_volume();
+                if self.status.volume == 0 {
+                    self.menu.tell("Volume is muted", "Press Volume Up to hear the test sound");
+                } else if violet::sys("sound chime").trim() != "ok" {
+                    self.menu.tell("Sound unavailable", "Could not play the test sound");
+                }
+            }
             Action::Shield(on) => {
                 let answer = violet::sys(if on { "shield-link on" } else { "shield-link off" });
                 println!("settings: Violet Shield {} -> {answer}", if on { "on" } else { "off" });
@@ -797,6 +817,7 @@ fn main() {
     let mut last_section = app.section;
     let mut dirty = true;
     let mut last_poll = Instant::now();
+    let mut last_volume = Instant::now();
     let mut wifi_poll = Instant::now();
     // an event was handled since the last frame was drawn
     let mut touched = true;
@@ -935,6 +956,9 @@ fn main() {
         }
         let timeout = if dirty || slide.is_some() { violet::frame::due() } else if animating { Duration::from_millis(120) } else { Duration::from_secs(1) };
         let timeout = app.menu.wait().filter(|_| app.section == Section::Menu && !behind).map_or(timeout, |w| w.min(timeout));
+        let on_sound = !behind && app.section == Section::Menu && app.menu.on_sound();
+        let volume_interval = Duration::from_millis(100);
+        let timeout = if on_sound { timeout.min(volume_interval.saturating_sub(last_volume.elapsed())) } else { timeout };
         let mut next = match events.recv_timeout(timeout) {
             Ok(e) => Some(e),
             Err(RecvTimeoutError::Timeout) => None,
@@ -1012,6 +1036,13 @@ fn main() {
                 dirty = true;
             }
             next = events.try_recv().ok();
+        }
+        if on_sound && last_volume.elapsed() >= volume_interval {
+            last_volume = Instant::now();
+            if !behind && app.section == Section::Menu && app.menu.on_sound() && app.refresh_volume() {
+                dirty = true;
+                others = true;
+            }
         }
         if app.section == Section::Updates {
             // The download runs in its own thread; follow its progress.

@@ -1015,6 +1015,12 @@ static unsigned fg_build_status(unsigned char *dst, unsigned cap, unsigned word)
     p = fg_append_kv(dst, p, cap, "jack_sample ", fg_wlan_status->jack_sample);
     p = fg_append_kv(dst, p, cap, "audio_volume ", fg_wlan_status->audio_volume);
     if (fg_power_sample) p = fg_append_kv(dst, p, cap, "volume_keys  ", fg_power_sample[1]);
+#ifdef FOGONA_RAM_TRIAL
+    if (glass && fg_power_sample) {
+      p = fg_append_kv(dst, p, cap, "volume_up_edges ", fg_power_sample[18]);
+      p = fg_append_kv(dst, p, cap, "volume_down_edges ", fg_power_sample[19]);
+    }
+#endif
     p = fg_append_kv(dst, p, cap, "audio_blocks ", fg_wlan_status->audio_blocks);
     p = fg_append_kv(dst, p, cap, "audio_frames ", fg_wlan_status->audio_frames);
     p = fg_append_kv(dst, p, cap, "audio_peak   ", fg_wlan_status->audio_peak);

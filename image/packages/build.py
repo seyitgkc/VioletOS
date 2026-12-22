@@ -449,7 +449,7 @@ def components(repo, out, cc, common, incs, rustc, objects, only=None, selected=
             *(["--cfg", "fogona_slot_health"] if target == "fogona" and name == "storage" else []),
             *(["--cfg", "fogona_power"] if target == "fogona" and name == "power" else []),
             *(["--cfg", "fogona_ilitek"] if fogona_ilitek and target == "fogona" and name == "touch" else []),
-            *(["--cfg", "fogona_ram_trial"] if fogona_ram_trial and target == "fogona" and name in ("storage", "display") else []),
+            *(["--cfg", "fogona_ram_trial"] if fogona_ram_trial and target == "fogona" and name in ("storage", "display", "power") else []),
             *(["--cfg", "fogona_usb_status"] if target == "fogona" and name == "open" else []),
             *(["--cfg", "fogona_wlan"] if radio_objects and name in ("radio", "launcher") else []),
             *(["--cfg", "moto_touch_assets"] if target == "moto" and name == "touch" else []),

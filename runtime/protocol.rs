@@ -213,6 +213,9 @@ pub const POWER_LOCK_SCREEN_OFF: u32 = 2;
 /// is set while the key is held; arg counts presses where the board latches them
 /// (QEMU), so a press shorter than a poll is still seen.
 pub const POWER_KEY: u32 = 34;
+/// Additional bits in a POWER_KEY reply. Audio owns debounce and repeat.
+pub const POWER_VOLUME_UP: u32 = 1 << 1;
+pub const POWER_VOLUME_DOWN: u32 = 1 << 2;
 pub const CATALOG: u32 = 9;
 pub const QUIT: u32 = 10;
 pub fn serve(mut dispatch: impl FnMut(Message) -> Message) -> ! {
@@ -721,13 +724,17 @@ pub const fn sync_ground(value: u32) -> Option<u32> {
     }
 }
 /// The band's status word (SYNC data[24..28]; system/compositor/status_band.rs `paint_over`,
-/// runtime/open/trusted_ui.rs `band_status`), past the minute (0..16), Wi-Fi (16), the battery
+/// runtime/open/trusted_ui.rs `band_status`), past the minute (0..11), volume (11..16), Wi-Fi (16), the battery
 /// (17, its charge 18..25) and the mobile signal (25..28): the data goes over the mobile network,
 /// LTE ("LTE" after the bars); the battery is charging (the bolt); the radio has no SIM ("No
 /// SIM" where the bars stand). Bit 31: the word is valid.
 pub const BAND_LTE: u32 = 1 << 28;
 pub const BAND_CHARGING: u32 = 1 << 29;
 pub const BAND_NO_SIM: u32 = 1 << 30;
+/// A hardware volume change briefly takes the clock's place. The four bits
+/// below the flag carry the actual Audio level, including zero for mute.
+pub const BAND_VOLUME: u32 = 1 << 15;
+pub const BAND_VOLUME_SHIFT: u32 = 11;
 pub const SCREEN_MODE: u32 = 3;
 pub const ST_LOCKED: u32 = 1 << 8;
 pub const ST_OPENED: u32 = 1 << 9;

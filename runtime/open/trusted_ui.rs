@@ -465,13 +465,13 @@ fn demo_wave(ms: u64, period: u64) -> f32 {
 }
 
 /// The band's status word (system/compositor/status_band.rs `paint_over`): bit 31 valid, bits
-/// 0..16 the minute of the day, 16 Wi-Fi linked, 17 a battery, 18..25 its charge in percent,
+/// 0..11 the minute of the day, 11..16 volume feedback, 16 Wi-Fi linked, 17 a battery, 18..25 its charge in percent,
 /// 25..28 cellular signal state/bars (`0` hidden, `1..=5` = 0..4 bars lit), and `words`: BAND_LTE,
 /// BAND_NO_SIM (wifi.rs `cell_band_words`) and BAND_CHARGING (protocol.rs).
 fn band_status(minute: u32, wifi: bool, cell: u32, battery: bool, percent: u32, words: u32) -> u32 {
     let charge = if battery { percent.min(100) << 18 } else { 0 };
     let words = words & (BAND_LTE | BAND_NO_SIM | if battery { BAND_CHARGING } else { 0 });
-    (1 << 31) | (minute & 0xffff) | (wifi as u32) << 16 | (battery as u32) << 17 | charge | ((cell & 7) << 25) | words
+    (1 << 31) | (minute & 0x7ff) | (wifi as u32) << 16 | (battery as u32) << 17 | charge | ((cell & 7) << 25) | words
 }
 
 /// How often the band asks Power whether the phone is on its charger: a cable put in shows its
@@ -745,7 +745,8 @@ impl Runtime {
         let utc_secs = (super::timesync::wall_ns(now) / 1_000_000_000) as i64;
         let minute = super::tz::band_minute(utc_secs, st().time_city.unwrap_or(0), st().time_24h.unwrap_or(false));
         let words = self.wifi.cell_band_words() | if st().charging { BAND_CHARGING } else { 0 };
-        let status = band_status(minute, self.wifi.linked(), self.wifi.cell_band_bits(), st().battery_present, st().battery_percent, words);
+        let status = band_status(minute, self.wifi.linked(), self.wifi.cell_band_bits(), st().battery_present, st().battery_percent, words)
+            | if self.focused && !covers() { self.power.volume_band(now) } else { 0 };
         let island = self.island_word(now, v_flags & VOICE_ACTIVE != 0);
         let (drop_top, non_classic, active_ground) = self.sync_band_look();
         // tail[7]: bit 0, the agent's liquid at the top edge (round 34); bit 1, Studio's prompts;

@@ -3843,6 +3843,25 @@ fn near(a: u32, b: u32, d: u32) -> bool {
 }
 
 #[test]
+#[cfg(band_over_app)]
+fn volume_replaces_only_the_clock_and_leaves_the_privacy_lamps_clear() {
+    let ground = 0xffe0_dfd8;
+    let minute = 1439;
+    let (_, clock) = band_over(ground, minute, 91);
+    for level in [0, 1, 7, 12, 15] {
+        let (_, p) = band_over(ground, minute | BAND_VOLUME | level << BAND_VOLUME_SHIFT, 91);
+        let filled = (73..133).filter(|&x| near(p.pixel(x, 32), 0xff1f_1d1c, 8)).count();
+        assert_eq!(filled, level as usize * 4);
+        assert_eq!(ink_box(&p, 0, 184, ground).0, 48);
+        for y in 0..72 {
+            for x in 184..W {
+                assert_eq!(p.pixel(x, y), clock.pixel(x, y));
+            }
+        }
+    }
+}
+
+#[test]
 fn round4_the_band_prints_the_time_wifi_and_battery_as_the_reference() {
     // look-1 and look-5 (handoff/screens/home-search.png, measured there): the time '8:14' in
     // tabular figures at 12 px, ink 49..98 x 23..40; Wi-Fi's three arcs 574..604 x 23..44 (since

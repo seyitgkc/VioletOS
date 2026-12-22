@@ -3821,7 +3821,7 @@ impl Runtime {
             // Violet Shield: the companion link, live rules and frozen apps, for Home.
             Some("shield") => self.sys_shield_summary(),
             Some("status") => self.sys_status(i),
-            Some("volume") => self.sys_volume(line, words),
+            Some("volume") => self.sys_volume(words),
             // Audio state in one line, sound playback, and microphone control.
             Some(verb @ ("audio" | "sound" | "mic")) => self.sys_audio(verb, words),
             Some("launch") => match words.next() {
@@ -4385,13 +4385,12 @@ impl Runtime {
     }
 
     #[inline(never)]
-    fn sys_volume(&self, line: &str, mut words: core::str::SplitWhitespace<'_>) -> String {
-        let r = if line.split_whitespace().nth(1).is_some_and(|w| w == "up" || w == "down") {
-            let step = if words.next() == Some("up") { VOLUME_UP } else { VOLUME_DOWN };
-            request(EXECUTE, VOLUME, step)
-        } else {
-            let level = words.next().and_then(|w| w.parse::<u32>().ok()).unwrap_or(u32::MAX);
-            request(EXECUTE, VOLUME, level)
+    fn sys_volume(&self, mut words: core::str::SplitWhitespace<'_>) -> String {
+        let r = match words.next() {
+            None => request(GET, VOLUME, 0),
+            Some("up") => request(EXECUTE, VOLUME, VOLUME_UP),
+            Some("down") => request(EXECUTE, VOLUME, VOLUME_DOWN),
+            Some(arg) => request(EXECUTE, VOLUME, arg.parse().unwrap_or(u32::MAX)),
         };
         if r.op == OK {
             let mut s = String::new();

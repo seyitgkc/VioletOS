@@ -311,21 +311,43 @@ fn spin_us(us: u64) {
     }
 }
 
+#[cfg(daily_audio)]
+#[path = "volume_keys.rs"]
+mod volume_keys;
+
 pub fn key() -> Message {
     let keys = pon_read(RT_STS);
+    #[cfg(not(daily_audio))]
+    let volume = 0;
     #[cfg(daily_audio)]
-    {
+    let volume = {
         // PM6125 GPIO5 is active low (PPID 0xc4, APID 0x98).
         // RESIN is volume-down on PON Gen2, bit 1 of RT_STS.
         let up = observer_read(0x0900_0c00, RT_STS);
-        let sample = match (up, keys) {
-            (Some(gpio), Some(pon)) => 4 | u32::from(gpio & 1 == 0) | u32::from(pon & 2),
+        let sample = volume_keys::sample(up, keys);
+        let page = gauge::TELEMETRY_BASE as *mut u32;
+        // Count raw edges separately from the level so a short press between
+        // two USB samples remains observable. Only the timed trial uses 17..19.
+        #[cfg(fogona_ram_trial)]
+        unsafe {
+            let prev = page.add(17).read_volatile();
+            if let Some(offset) = volume_keys::edge(prev, sample) {
+                let count = page.add(18 + offset);
+                count.write_volatile(count.read_volatile().saturating_add(1));
+            }
+            if sample != 0 {
+                page.add(17).write_volatile(sample);
+            }
+        }
+        unsafe { page.add(1).write_volatile(sample) };
+        match sample {
+            5 => POWER_VOLUME_UP,
+            6 => POWER_VOLUME_DOWN,
             _ => 0,
-        };
-        unsafe { (0x0901_5004 as *mut u32).write_volatile(sample) };
-    }
+        }
+    };
     match (pon_read(SUBTYPE), keys) {
-        (Some(4), Some(keys)) => Message::result(u32::from(keys & 1)),
+        (Some(4), Some(keys)) => Message::result(u32::from(keys & 1) | volume),
         _ => Message::error(OFFLINE),
     }
 }

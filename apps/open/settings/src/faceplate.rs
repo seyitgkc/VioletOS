@@ -46,6 +46,7 @@ pub enum Action {
     VpnStop,
     UnpairAgent,
     Sound,
+    TestSound,
     Brightness(u8),
     /// Violet Shield's link to the Mac, on or off.
     Shield(bool),
@@ -168,6 +169,7 @@ enum Act {
     VpnStop,
     AskUnpairAgent,
     TryAgent,
+    TestSound,
     /// Hand the search that found nothing to the agent: "Add a setting: …".
     Ask,
     /// A switch: Violet Shield, Phone internet.
@@ -615,6 +617,7 @@ fn page(page: Page, st: &Status) -> Vec<Part> {
                     switch("Reduce motion", Some("Parts change place without moving"), "reduce", "on", "off"),
                 ],
             ),
+            rows(None, vec![(Row::new("Play test sound").icon("volume"), Act::TestSound)]),
         ],
         Page::Cellular => cellular_page(st),
         Page::Apn => apn_page(st),
@@ -1873,6 +1876,10 @@ impl Menu {
         }
     }
 
+    pub fn on_sound(&self) -> bool {
+        self.page() == Page::Sound
+    }
+
     /// The page in view is Phone Link or Mobile data: its states change by the second.
     pub fn on_link(&self) -> bool {
         matches!(self.page(), Page::Link | Page::Cellular | Page::Apn | Page::NetTest)
@@ -3106,6 +3113,7 @@ impl Menu {
             Act::Usb(on) => Some(Action::Usb(on)),
             Act::NewCode => Some(Action::NewCode),
             Act::City(i) => Some(Action::City(i)),
+            Act::TestSound => Some(Action::TestSound),
             Act::Passcode(kind) => Some(Action::Passcode(kind)),
             Act::RestoreHome(i) => st.installed.get(i).map(|a| Action::RestoreHome(a.name.clone())),
             Act::AskDelete(i) => {
@@ -3686,6 +3694,9 @@ mod tests {
         let sound = page(Page::Sound, &st);
         assert!(matches!(sound[0], Part::Slider { key: "volume", .. }));
         assert_eq!(row_labels(&sound[1]), ["Touch signals", "Reduce motion"]);
+        assert_eq!(row_labels(&sound[2]), ["Play test sound"]);
+        let Part::Rows { rows: preview, .. } = &sound[2] else { panic!() };
+        assert_eq!(preview[0].1, Act::TestSound);
         let Part::Rows { rows, .. } = &sound[1] else { panic!() };
         assert_eq!(rows[0].0.trail, Trail::Switch(1.0), "touch signals on by default");
         assert_eq!(rows[1].0.trail, Trail::Switch(0.0), "motion not reduced by default");

@@ -27,6 +27,31 @@ pub struct Power {
     quiet: bool,
     /// The screen is off.
     pub asleep: bool,
+    /// Last physical volume key sample and the level confirmed by Audio.
+    volume_at: Option<u64>,
+    volume: Option<u32>,
+}
+
+impl Power {
+    /// Give Audio a chance to debounce a short press. Continue reading its
+    /// snapshot briefly after release, without submitting a second volume step.
+    fn volume_sample(&mut self, keys: u32, now: u64) {
+        let held = keys & (POWER_VOLUME_UP | POWER_VOLUME_DOWN);
+        if held == POWER_VOLUME_UP || held == POWER_VOLUME_DOWN {
+            self.volume_at = Some(now);
+        }
+        if self.volume_at.is_some_and(|t| now.saturating_sub(t) <= 3 * KEY_POLL_NS) {
+            let r = request(GET, VOLUME, 0);
+            self.volume = (r.op == OK && r.value <= VOLUME_MAX).then_some(r.value);
+        }
+    }
+
+    pub(super) fn volume_band(&self, now: u64) -> u32 {
+        if self.volume_at.is_some_and(|t| now.saturating_sub(t) < 1_500_000_000) {
+            return self.volume.map_or(0, |v| BAND_VOLUME | (v << BAND_VOLUME_SHIFT));
+        }
+        0
+    }
 }
 
 impl Runtime {
@@ -39,6 +64,9 @@ impl Runtime {
             self.power.quiet = key.op != OK;
             if key.op != OK {
                 return;
+            }
+            if cfg!(fogona_board) && !self.power.asleep && self.focused && !trusted_ui::covers() {
+                self.power.volume_sample(key.value, now);
             }
             match self.power.key.update(key.value & 1 != 0, key.arg, now, !self.power.asleep) {
                 Some(Press::Short) if self.power.asleep => self.screen_on(),
@@ -104,6 +132,7 @@ impl Runtime {
     }
 
     pub(super) fn screen_off(&mut self) {
+        self.power.volume_at = None;
         // With a passcode set, the trusted UI's lock screen is what comes back.
         trusted_ui::screen_off();
         super::device::fp::sync_lock_sensor(self.fp, trusted_ui::locked(), true, true, false);
