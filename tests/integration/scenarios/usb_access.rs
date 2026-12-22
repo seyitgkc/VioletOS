@@ -250,6 +250,35 @@ fn the_health_text_says_how_the_phone_is_and_nothing_about_who_has_it() {
 }
 
 #[test]
+fn diskless_usb_requires_a_timed_trial_and_a_fresh_physical_yes() {
+    let mut w = World::boot_with(Image::new(), Persisted { root: Some(RootFrom::Offline), ..Default::default() }, 1);
+    w.advance_ms(500);
+    assert!(Cable.shut());
+    let settings = w.open_app("settings");
+    if !cfg!(fogona_ram_trial) {
+        assert_eq!(w.app(settings).sys("usb on"), "error no storage");
+        assert!(Cable.shut());
+        return;
+    }
+    assert_eq!(w.app(settings).sys("usb on"), "ok pending");
+    assert!(Cable.shut());
+    w.answer_prompt(false);
+    w.advance_ms(500);
+    assert!(Cable.shut());
+    assert_eq!(w.app(settings).sys("usb on"), "ok pending");
+    w.answer_prompt(true);
+    w.advance_ms(500);
+    assert!(Cable.open());
+    assert_eq!(w.app(settings).sys("usb off"), "ok");
+    assert!(Cable.shut());
+    turn_on(&mut w, None);
+    assert!(Cable.open());
+    let mut w = w.reboot();
+    w.advance_ms(500);
+    assert!(Cable.shut());
+}
+
+#[test]
 fn a_new_phone_keeps_computers_out_until_the_person_turns_it_on() {
     for code in [None, Some("1357")] {
         let mut w = phone(code);

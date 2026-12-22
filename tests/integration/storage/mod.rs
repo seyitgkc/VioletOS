@@ -60,6 +60,10 @@ pub fn start(disk: TestDisk, root: mount::Root) {
     }
     STORAGE.with(|s| *s.borrow_mut() = Some(Storage { disk, mount: m, d, win: vec![0; vfsproto::WINDOW], len: 0 }));
 }
+/// A boot with no disk, including after another scenario on this thread.
+pub fn offline() {
+    STORAGE.with(|s| *s.borrow_mut() = None);
+}
 /// The disk as the power went off (`None`: no Storage this boot).
 pub fn disk() -> Option<TestDisk> {
     STORAGE.with(|s| s.borrow().as_ref().map(|s| s.disk.clone()))

@@ -47,10 +47,10 @@ leaving the rest of the archive and the handset's boot compatibility unverified.
 
 ### Experimental Ilitek driver
 
-This developer build is for testing the TXD ILI9883C protocol. It has been
-cross-compiled and tested with simulated SPI transfers. It has yet to boot on
-an Ilitek handset. RETCA installation, storage layout and recovery remain
-outside the scope of this driver.
+This developer build tests the TXD ILI9883C protocol. On one Canadian
+XT2413-2 running RETCA -23, a 60-second trial with storage disabled reached
+Home and responded to touch. The loader verified the firmware readback
+and version. RETCA installation and recovery remain untested.
 
 After the standard [build prerequisites](../../README.md) and the checks
 above, build the image locally with the same Python environment as `verify`.
@@ -83,6 +83,45 @@ limit as Chipone. The two protocols are selected at build time.
 Protocol reference — Motorola's [Ilitek v3 driver](https://github.com/MotorolaMobilityLLC/motorola-kernel-modules/tree/df9767e77a5450c421538e323dccb1d5213aa50a/drivers/input/touchscreen/ilitek_v3_mmi),
 particularly `ilitek_v3_hostdl.c`, `ilitek_v3_ic.c`, `ilitek_v3_spi.c`
 and `ilitek_v3_touch.c`.
+
+### Canadian Wi-Fi and peripheral trial
+
+For the **XT2413-2 RETCA U1TFS34.100-35-14-1-23** with the Ilitek panel,
+`--retca-radio` builds a temporary image for an unlocked handset with a
+known bootable Android slot. Use the AArch64 build environment with
+`lz4` and `dissect.extfs`, the pinned wpa_supplicant 2.11 and lwIP 2.2.1
+sources in `build/sel4` (see `kernel/sel4/build.py`), the Canadian factory
+ZIP and its matching speaker files. The speaker inputs can also come from
+the stock handset's read-only vendor partition.
+
+```sh
+VIOLET_RELEASE=0 VIOLET_UPDATE_URL="" python3 targets/moto-g-play-2024/build.py \
+  --retca-radio "$factory_zip" --ilitek-firmware "$factory_zip" \
+  --speaker-acdb "$vendor/etc/acdbdata/bengal_idp/IDP_acdb_cal.acdb" \
+  --speaker-profile "$vendor/firmware/aw882xx_acf.bin" \
+  --fp-service --no-gpu --timeout-sec 300
+```
+
+The two factory arguments also accept the original `radio.img` and
+`super.img_sparsechunk.39` files respectively. The build verifies the
+radio container, modem, Wi-Fi and audio firmware and optional FPC service
+input from that container. Keep the resulting
+`build/sel4/fogona-retca-trial/boot.img` and factory files local. Use only
+a temporary Fastboot boot, never flash this image. The timer requests a
+restart. A stalled boot may require a manual restart.
+
+The loader reads partition metadata and modem settings into RAM. Radio
+writes go to those copies. The running system leaves the UFS controller
+unmapped and Storage reports no disk, so setup, OTA and persistent saves
+are unavailable. USB access starts off. The owner can enable it through the
+usual on-screen confirmation for this boot. Turning it off or restarting
+ends access. The standard USB restrictions on private screens still apply.
+
+In Settings, join Wi-Fi on the handset. Check the address lease and packet
+counters with `fogona-host wifi-health` after enabling USB access. A real
+connection test checks internet reachability separately. Rest a finger on
+the side sensor and check `fp_state` and `fp_touch_seq` with
+`fogona-host status`. This tests contact detection without enrolling a finger.
 
 ## Scanout and the beam
 

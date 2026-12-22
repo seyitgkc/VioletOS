@@ -372,13 +372,24 @@ def usb_test_defines(environ):
     return ["-DFOGONA_USB_TEST_PROMPTS"]
 
 
-def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmware=None, speaker_acdb=None, speaker_profile=None, audio_bench=False, cores=8, fp_probe=False, fp_service=False, fp_radio_raw=None, gpu_firmware=None, gpu_zap_dir=None, ipa_firmware=None, firmware_source="ufs", allow_any_signed_modem=True, initfs_layout="auto", ilitek_firmware=None):
+def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmware=None, speaker_acdb=None, speaker_profile=None, audio_bench=False, cores=8, fp_probe=False, fp_service=False, fp_radio_raw=None, gpu_firmware=None, gpu_zap_dir=None, ipa_firmware=None, firmware_source="ufs", allow_any_signed_modem=True, initfs_layout="auto", ilitek_firmware=None, retca_radio=None):
     usb_test = usb_test_defines(os.environ)
     usb_host = os.environ.get("VIOLET_FOGONA_USB_HOST") == "1"
     if usb_host:
         if os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0 or usb_test:
             raise SystemExit("USB host requires a timed developer trial without USB test prompts")
     ilitek = ilitek_firmware is not None
+    ram_trial = retca_radio is not None
+    if ram_trial:
+        if not ilitek or os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0:
+            raise SystemExit("RETCA radio requires a timed Ilitek developer trial")
+        if usb_test or usb_host or fp_probe or fp_radio_raw or audio_bench:
+            raise SystemExit("RETCA trials require normal USB permissions and no separate hardware probes")
+        if wlan_firmware or audio_firmware or ipa_firmware or gpu_firmware or gpu_zap_dir:
+            raise SystemExit("RETCA trials take radio firmware only from the pinned Canadian factory image")
+        if not speaker_acdb or not speaker_profile:
+            raise SystemExit("RETCA trials require --speaker-acdb and --speaker-profile")
+        firmware_source, initfs_layout, allow_any_signed_modem = "embed", "image", False
     if ilitek:
         if os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0:
             raise SystemExit("Ilitek touch requires a timed developer trial (VIOLET_RELEASE=0 and --timeout-sec > 0)")
@@ -406,6 +417,10 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
     if ilitek:
         touch_fw_path = out / "ilitek-iram.bin"
         touch_fw_path.write_bytes(touch_bytes)
+
+    if ram_trial:
+        from retca_trial import prepare as prepare_retca, RETCA
+        wlan_firmware, audio_firmware = prepare_retca(retca_radio, out, fp_service)
 
     rustc = find_rustc("aarch64-unknown-none")
     host_rustc = find_rustc("aarch64-unknown-linux-musl")
@@ -440,6 +455,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
         "-DVIOLET_FOGONA",
         f"-DVIOLET_FOGONA_TIMEOUT_SEC={timeout_sec}",
         *usb_test,
+        *(["-DFOGONA_RAM_TRIAL"] if ram_trial else []),
         *(["-DFOGONA_USB_HOST"] if usb_host else []),
     ]
 
@@ -517,7 +533,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
         REPO, out, cc, common, incs, rustc, shims,
         storage_backend=HERE / "storage.rs", target="fogona",
         touch_backend=HERE / "touch.rs", power_backend=HERE / "power.rs",
-        fogona_ilitek=ilitek,
+        fogona_ilitek=ilitek, fogona_ram_trial=ram_trial,
         radio_backend=HERE / "radio.rs", radio_objects=radio_objects,
         audio_backend=HERE / "audio.rs" if daily_audio else None,
         camera_backend=HERE / "camera.rs",
@@ -646,9 +662,9 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
     manifest_inc = ""
     if fw_mod is not None:
         manifest_path = out / "fw-manifest.bin"
-        manifest_path.write_bytes(fw_mod.build_manifest(
-            wlan_firmware, audio_firmware, allow_any_signed=allow_any_signed_modem
-        ))
+        manifest = (fw_mod.pack_manifest([RETCA]) if ram_trial else
+                    fw_mod.build_manifest(wlan_firmware, audio_firmware, allow_any_signed=allow_any_signed_modem))
+        manifest_path.write_bytes(manifest)
         manifest_inc = (
             '.balign 16\n.global fg_fw_manifest_blob,fg_fw_manifest_blob_end\n'
             f'fg_fw_manifest_blob: .incbin "{manifest_path}"\nfg_fw_manifest_blob_end:\n'
@@ -676,7 +692,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
                     (89000, "4446010d0523c15434071da3f47c74c816e464e23e910490f506da81fa10de4f"),
                     (86952, "b8d4c7eef11c18b484ab4b266af8bb97ceebf6d50aa760c5f8008139c4616165"),
                 }),
-                ("wlan_dsp_blob", "wlanmdsp.mbn", {
+                ("wlan_dsp_blob", "wlanmdsp.mbn", {(RETCA.wlanmdsp_size, RETCA.wlanmdsp_sha256)} if ram_trial else {
                     (3820116, "8b0c00b5c14725c8a51f737dc0bdbdae221b4ab040baf12f2d9f0ba275a7910e"),
                     (3820064, "d2dc5a304d486d93b9681bbda5ee4d5e21875ad45adcd39dd51d30fd8c88cabe"),
                 }),
@@ -948,6 +964,8 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path)
+    p.add_argument("--retca-radio", type=Path, metavar="FACTORY",
+                   help="WLAN, audio and optional --fp-service from RETCA -23 ZIP or radio.img, timed RAM trial only")
     p.add_argument("--ilitek-firmware", type=Path,
                    help="experimental ILI9883C timed developer build using a RETCA -23 ZIP or super.img_sparsechunk.39")
     p.add_argument("--cores", type=int, default=int(os.environ.get("VIOLET_CORES", "8")),
@@ -980,22 +998,26 @@ def main():
                    help="place initfs.cpio in Image when below 0x44bdf000 (auto, default), force image, or boot v4 ramdisk (for OTA / stubbed init_boot)")
     args = p.parse_args()
     if args.out is None:
-        args.out = REPO / "build/sel4" / ("fogona-ilitek" if args.ilitek_firmware else "fogona")
+        name = "fogona-retca-trial" if args.retca_radio else ("fogona-ilitek" if args.ilitek_firmware else "fogona")
+        args.out = REPO / "build/sel4" / name
     if not 1 <= args.cores <= 8:
         p.error("--cores must be between 1 and 8")
     if args.no_gpu and (args.gpu_firmware is not None or args.gpu_zap_dir is not None):
         p.error("--no-gpu takes no --gpu-firmware or --gpu-zap-dir")
-    if args.no_radio:
+    if args.retca_radio:
+        if args.no_radio:
+            p.error("--no-radio and --retca-radio are incompatible")
+    elif args.no_radio:
         if any(getattr(args, name) is not None for name in CACHED):
             p.error("--no-radio takes no firmware")
     elif args.wlan_firmware is not None or args.audio_firmware is None:
         # The daily image, or a Wi-Fi trial: always with the audio DSP.
         daily_inputs(args)
-    if args.ipa_firmware is None:
+    if not args.retca_radio and args.ipa_firmware is None:
         cached_ipa = firmware_cache() / "ipa-firmware.tar"
         if cached_ipa.exists():
             args.ipa_firmware = cached_ipa
-    if not args.no_radio and not args.no_gpu and args.gpu_firmware is None:
+    if not args.retca_radio and not args.no_radio and not args.no_gpu and args.gpu_firmware is None:
         cache = firmware_cache()
         for cand in (cache / "gpu-firmware", cache / "service-ref/vendor-files/firmware"):
             if not (cand / "a630_sqe.fw").is_file():
@@ -1010,7 +1032,7 @@ def main():
                 if args.gpu_zap_dir is None and zap_dir != cand:
                     args.gpu_zap_dir = zap_dir
                 break
-    build(args.out, timeout_sec=args.timeout_sec, skip_initfs=args.skip_initfs, wlan_firmware=args.wlan_firmware, audio_firmware=args.audio_firmware, speaker_acdb=args.speaker_acdb, speaker_profile=args.speaker_profile, audio_bench=args.audio_bench, cores=args.cores, fp_probe=args.fp_probe, fp_service=args.fp_service, fp_radio_raw=args.fp_radio_raw, gpu_firmware=args.gpu_firmware, gpu_zap_dir=args.gpu_zap_dir, ipa_firmware=args.ipa_firmware, firmware_source=args.firmware_source, allow_any_signed_modem=args.allow_any_signed_modem, initfs_layout=args.initfs_layout, ilitek_firmware=args.ilitek_firmware)
+    build(args.out, timeout_sec=args.timeout_sec, skip_initfs=args.skip_initfs, wlan_firmware=args.wlan_firmware, audio_firmware=args.audio_firmware, speaker_acdb=args.speaker_acdb, speaker_profile=args.speaker_profile, audio_bench=args.audio_bench, cores=args.cores, fp_probe=args.fp_probe, fp_service=args.fp_service, fp_radio_raw=args.fp_radio_raw, gpu_firmware=args.gpu_firmware, gpu_zap_dir=args.gpu_zap_dir, ipa_firmware=args.ipa_firmware, firmware_source=args.firmware_source, allow_any_signed_modem=args.allow_any_signed_modem, initfs_layout=args.initfs_layout, ilitek_firmware=args.ilitek_firmware, retca_radio=args.retca_radio)
 
 
 if __name__ == "__main__":

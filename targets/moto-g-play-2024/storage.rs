@@ -75,6 +75,12 @@ fn counter() -> u64 {
 }
 
 impl Disk {
+    #[cfg(fogona_ram_trial)]
+    pub fn open_checked() -> Result<Self, &'static [u8]> {
+        Err(b"RAM TRIAL")
+    }
+
+    #[cfg(not(fogona_ram_trial))]
     pub fn open_checked() -> Result<Self, &'static [u8]> {
         let mut host = ufs::Host::open()?;
         let capacity = host.capacity();

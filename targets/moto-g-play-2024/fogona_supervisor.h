@@ -828,7 +828,11 @@ static unsigned fg_build_health(unsigned char *dst, unsigned cap, unsigned word)
     h.tsens_big_mc = (unsigned)big;
     h.tsens_little_mc = (unsigned)little;
   }
-  return fg_usb_health_text(dst, cap, &h);
+  unsigned used = fg_usb_health_text(dst, cap, &h);
+#ifdef FOGONA_RAM_TRIAL
+  used = fg_append_kv(dst, used, cap, "ram_trial ", VIOLET_FOGONA_TIMEOUT_SEC);
+#endif
+  return used;
 }
 
 static unsigned fg_build_status(unsigned char *dst, unsigned cap, unsigned word) {
@@ -2359,6 +2363,13 @@ static void fogona_wire_devices(void) {
       }
 #endif
     }
+#ifdef FOGONA_RAM_TRIAL
+#if VIOLET_FOGONA_TIMEOUT_SEC <= 0 || !defined(FOGONA_WLAN_LOADER) || defined(FOGONA_USB_TEST_PROMPTS)
+#error RETCA RAM trials must have a timer, Wi-Fi and normal USB consent
+#endif
+    /* Keep temperature and RPM setup above. Neither task receives the UFS controller. */
+    if (fg_low_devices[i].pa == 0x04804000u) continue;
+#endif
     device(0, fg_low_devices[i].pa, 0x0c000000u + i * PAGE, 12);
     fg_low_devices[i].frame = WINDOW_FIRST;
     fg_low_devices[i].pieces = WINDOW_COUNT;
@@ -2574,6 +2585,9 @@ static void fogona_map_devices(void) {
   /* Map each peripheral into the service that owns it. */
   for (unsigned i = 0; i < sizeof(fg_low_devices) / sizeof(*fg_low_devices); i++) {
     struct device_page d = fg_low_devices[i];
+#ifdef FOGONA_RAM_TRIAL
+    if (d.pa == 0x04804000u) continue;
+#endif
     struct task *t = &procs[d.id].task;
     if (!t || !t->pd) continue;
     /* The SPMI arbiter's core is only read (Power's motor check). */

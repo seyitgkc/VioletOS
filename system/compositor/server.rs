@@ -2120,7 +2120,7 @@ impl Display {
             return Err(DENIED);
         }
         let (ask, manifest) = if cap == trusted::CAP_USB {
-            if !self.disk {
+            if !self.disk && !cfg!(fogona_ram_trial) {
                 return Err(INVALID); // nowhere to keep the answer, now or later
             }
             // (known to be off: /data is open)
@@ -2201,7 +2201,9 @@ impl Display {
         self.withdraw(s.pid);
         let allow = here && yes && if s.cap == trusted::CAP_USB {
             let on = |hw: &mut _, on: u8| key_call(hw, vfsproto::USB_ACCESS, &[on]).is_some_and(|i| i.state == State::Open && i.usb);
-            self.ui.pass.usb = on(hw, 1);
+            // A timed developer trial has no disk. The same on-device prompt grants
+            // access for this boot alone. USB off, lock and privacy still apply.
+            self.ui.pass.usb = (cfg!(fogona_ram_trial) && !self.disk) || on(hw, 1);
             if !self.ui.pass.usb {
                 // (not kept for certain: not left for a restart to find, either)
                 on(hw, 0);

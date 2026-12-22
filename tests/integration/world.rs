@@ -135,6 +135,8 @@ pub struct Persisted {
 /// mount.rs `Root`, chosen by a test.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RootFrom {
+    /// No storage device. Display gets OFFLINE instead of a key block.
+    Offline,
     /// QEMU without a provisioning blob.
     Missing,
     /// Another phone's blob.
@@ -198,12 +200,16 @@ impl World {
         // volume key first. A passcode keeps /data closed until it is typed.
         let disk = kept.disk.clone().unwrap_or_else(|| crate::testdisk::TestDisk::new(crate::storage::SECTORS));
         let root = match kept.root {
-            None => crate::storage::mount::Root::Given(crate::storage::root_key()),
+            None | Some(RootFrom::Offline) => crate::storage::mount::Root::Given(crate::storage::root_key()),
             Some(RootFrom::Missing) => crate::storage::mount::Root::Missing,
             Some(RootFrom::Other) => crate::storage::mount::Root::Given(crate::storage::crypt::RootKey::new(&[0x77; 32])),
             Some(RootFrom::Disk) => crate::storage::mount::Root::OnDisk,
         };
-        crate::storage::start(disk, root);
+        if kept.root == Some(RootFrom::Offline) {
+            crate::storage::offline();
+        } else {
+            crate::storage::start(disk, root);
+        }
         // data.rs: this boot's open with the root key; then Display, which
         // owns the passcode, reads the key block too (trusted_ui.rs `boot`).
         let _ = trusted_ui::unlock(&mut drbg);
