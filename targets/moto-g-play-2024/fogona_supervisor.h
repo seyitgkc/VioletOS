@@ -2370,7 +2370,7 @@ static void fogona_wire_devices(void) {
 #endif
     }
 #ifdef FOGONA_RAM_TRIAL
-#if VIOLET_FOGONA_TIMEOUT_SEC <= 0 || !defined(FOGONA_WLAN_LOADER) || defined(FOGONA_USB_TEST_PROMPTS)
+#if VIOLET_FOGONA_TIMEOUT_SEC <= 0 || !defined(FOGONA_WLAN_LOADER) || FG_USB_TEST_IMAGE
 #error RETCA RAM trials must have a timer, Wi-Fi and normal USB consent
 #endif
     /* Keep temperature and RPM setup above. Neither task receives the UFS controller. */
