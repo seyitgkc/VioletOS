@@ -1298,6 +1298,9 @@ impl Runtime {
                 let mut m = Message::new(EXECUTE, SCREEN_PASSCODE, (what == "set") as u32);
                 m.put_text(&salts);
                 let r = call(m);
+                if r.op == OFFLINE {
+                    return String::from("error no storage\n");
+                }
                 if r.op == OK && what == "set" {
                     crate::log!("trusted ui: passcode KDF {} iterations", r.arg);
                 }

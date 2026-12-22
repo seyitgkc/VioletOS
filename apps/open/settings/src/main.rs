@@ -382,6 +382,8 @@ impl App {
                 println!("settings: passcode {kind} -> {answer}");
                 if answer == "ok" {
                     self.passcode_asked = Some((kind, self.status.passcode));
+                } else if answer == "error no storage" {
+                    self.menu.tell("Passcode unavailable", "Storage is offline for this session");
                 } else {
                     self.menu.tell("Could not start", "try again");
                 }

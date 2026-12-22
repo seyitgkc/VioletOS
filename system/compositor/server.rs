@@ -1978,6 +1978,10 @@ impl Display {
     }
 
     fn passcode(&mut self, hw: &mut impl Board, m: &Message) -> Message {
+        // The keypad has no way to save a new secret without the key block.
+        if !self.disk && m.value == 1 {
+            return Message::error(OFFLINE);
+        }
         let text = m.text();
         self.kek.copy_from_slice(&text[16..32]);
         let mut r = Message::result(0);

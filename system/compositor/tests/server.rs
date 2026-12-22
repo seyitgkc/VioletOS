@@ -1221,6 +1221,20 @@ fn no_disk_means_nothing_was_kept() {
     let _ = server::key_call(&mut p, vfsproto::UNLOCK, &[0; vfsproto::ENTROPY]);
 }
 
+#[test]
+fn no_disk_refuses_passcode_setup_before_asking_for_digits() {
+    let mut p = Phone::new();
+    p.no_disk = true;
+    let mut d = Display::new();
+    sync(&mut d, &mut p, SYNC_FOCUSED | SYNC_APP, "Settings");
+    let mut m = Message::new(EXECUTE, SCREEN_PASSCODE, 1);
+    m.put_text(&core::array::from_fn::<u8, 32, _>(|i| i as u8 * 7 + 1));
+    assert_eq!(call(&mut d, &mut p, m).op, OFFLINE);
+    assert_eq!(mode(&mut d, &mut p), Mode::App);
+    assert_eq!(d.state(&mut p) & (ST_PIN_SET | ST_ENTRY), 0);
+    assert!(p.keys.pin.is_none());
+}
+
 /// A key of the pad pressed and lifted through Touch's ring, with nothing
 /// from the Open Runtime: Display reads it on Touch's signal.
 fn ring_key(d: &mut Display, p: &mut Phone, n: usize) {
