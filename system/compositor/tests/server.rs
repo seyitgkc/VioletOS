@@ -4426,7 +4426,8 @@ fn ring_ticks_32bit_wrap_unwraps_cleanly() {
 #[test]
 fn fingerprint_unlock_respects_cold_boot_lockout_and_enable_toggle() {
     const FP_MAGIC: u32 = 0x3130_5046;
-    const FP_IDENTIFY: u32 = 4;
+    // FP01 W_OP_KIND on the status page. The command that starts it is 4.
+    const FP_IDENTIFY: u32 = 2;
     const FP_MATCH: u32 = 4;
     const FP_NOMATCH: u32 = 5;
 
@@ -4499,7 +4500,13 @@ fn fingerprint_unlock_respects_cold_boot_lockout_and_enable_toggle() {
     // 5. Lock again -> fresh match now unlocks immediately!
     call(&mut d, &mut p, Message::new(EXECUTE, SCREEN_LOCK, 0));
     assert_eq!(mode(&mut d, &mut p), Mode::Lock);
-    p.fp = Some(FpState { magic: FP_MAGIC, enrolled_cnt: 1, op_kind: FP_IDENTIFY, op_status: FP_MATCH, last_id: 1, event_seq: 8 });
+    for (event_seq, op_kind, last_id) in [(8, 4, 1), (9, 1, 1), (10, FP_IDENTIFY, 0)] {
+        p.fp = Some(FpState { magic: FP_MAGIC, enrolled_cnt: 1, op_kind, op_status: FP_MATCH, last_id, event_seq });
+        p.now += 50_000_000;
+        d.tick(&mut p);
+        assert_eq!(mode(&mut d, &mut p), Mode::Lock, "only a nonzero identification match can unlock");
+    }
+    p.fp = Some(FpState { magic: FP_MAGIC, enrolled_cnt: 1, op_kind: FP_IDENTIFY, op_status: FP_MATCH, last_id: 1, event_seq: 11 });
     p.now += 50_000_000;
     d.tick(&mut p);
     assert_eq!(mode(&mut d, &mut p), Mode::App, "fresh biometric match unlocks opened device");
@@ -4509,7 +4516,7 @@ fn fingerprint_unlock_respects_cold_boot_lockout_and_enable_toggle() {
     assert_eq!(call(&mut d, &mut p, Message::new(EXECUTE, SCREEN_FP, 0)).op, OK);
     call(&mut d, &mut p, Message::new(EXECUTE, SCREEN_LOCK, 0));
     assert_eq!(mode(&mut d, &mut p), Mode::Lock);
-    p.fp = Some(FpState { magic: FP_MAGIC, enrolled_cnt: 1, op_kind: FP_IDENTIFY, op_status: FP_MATCH, last_id: 1, event_seq: 9 });
+    p.fp = Some(FpState { magic: FP_MAGIC, enrolled_cnt: 1, op_kind: FP_IDENTIFY, op_status: FP_MATCH, last_id: 1, event_seq: 12 });
     p.now += 50_000_000;
     d.tick(&mut p);
     assert_eq!(mode(&mut d, &mut p), Mode::Lock, "disabled fingerprint unlock refuses match");

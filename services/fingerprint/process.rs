@@ -32,10 +32,11 @@ const STORAGE_SLOT: u32 = 5;
 const DB_PATH: &[u8] = b".fp.db";
 const DB_TMP_PATH: &[u8] = b".fp.db.tmp";
 
-pub const MAGIC: u32 = 0x3130_5046; // "FP01"
+#[path = "status.rs"]
+mod status;
+pub use self::status::*;
 
 // FP_STATE_PAGE word indices (matches runtime/open/device.rs & fogona_supervisor.h).
-pub const W_MAGIC: usize = 0;
 pub const W_STATE: usize = 1;
 pub const W_HWID: usize = 2;
 pub const W_GPIO83: usize = 3;
@@ -43,14 +44,10 @@ pub const W_TOUCH_DOWN: usize = 4;
 pub const W_TOUCH_SEQ: usize = 5;
 pub const W_LAST_GESTURE: usize = 6;
 pub const W_HOLD_MS: usize = 7;
-pub const W_ENROLLED_CNT: usize = 8;
 pub const W_ENROLLED_ID0: usize = 9; // ..=13 (5 IDs)
 pub const W_OP_SEQ: usize = 14;
-pub const W_OP_KIND: usize = 15;
-pub const W_OP_STATUS: usize = 16;
 pub const W_ENROL_REM: usize = 17;
 pub const W_ENROL_STEPS: usize = 18;
-pub const W_LAST_ID: usize = 19;
 pub const W_MATCH_SCORE: usize = 20;
 pub const W_DB_BYTES: usize = 21;
 pub const W_DB_SAVED: usize = 22;
@@ -58,7 +55,6 @@ pub const W_LAST_ERR: usize = 23;
 pub const W_APP_ID: usize = 24;
 pub const W_KM_READY: usize = 25;
 pub const W_HAT_READY: usize = 26;
-pub const W_EVENT_SEQ: usize = 27;
 
 // States (W_STATE).
 const ST_OFF: u32 = 0;
@@ -79,7 +75,6 @@ const GEST_HOLD: u32 = 3;
 // Operation kinds (W_OP_KIND).
 const OP_NONE: u32 = 0;
 const OP_ENROL: u32 = 1;
-const OP_IDENTIFY: u32 = 2;
 const OP_DELETE: u32 = 3;
 const OP_CLEAR: u32 = 4;
 const OP_SLEEP: u32 = 5;
@@ -89,9 +84,6 @@ const OS_IDLE: u32 = 0;
 const OS_WAIT_FINGER: u32 = 1;
 const OS_PROGRESS: u32 = 2;
 const OS_DONE: u32 = 3;
-const OS_MATCH: u32 = 4;
-const OS_NOMATCH: u32 = 5;
-const OS_BAD_QUALITY: u32 = 6;
 const OS_CANCELED: u32 = 7;
 const OS_ERROR: u32 = 8;
 

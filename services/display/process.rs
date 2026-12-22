@@ -1825,22 +1825,23 @@ impl server::Board for Board {
         }
     }
     fn fp_state(&mut self) -> Option<server::FpState> {
+        use server::fp_status as fp;
         if !cfg!(fp_service) {
             return None;
         }
         let word = |idx: usize| unsafe { ((FP_STATE + idx * 4) as *const u32).read_volatile() };
-        let magic = word(0);
-        if magic != 0x3130_5046 {
+        let magic = word(fp::W_MAGIC);
+        if magic != fp::MAGIC {
             return None;
         }
         core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
         Some(server::FpState {
             magic,
-            enrolled_cnt: word(8),
-            op_kind: word(15),
-            op_status: word(16),
-            last_id: word(19),
-            event_seq: word(27),
+            enrolled_cnt: word(fp::W_ENROLLED_CNT),
+            op_kind: word(fp::W_OP_KIND),
+            op_status: word(fp::W_OP_STATUS),
+            last_id: word(fp::W_LAST_ID),
+            event_seq: word(fp::W_EVENT_SEQ),
         })
     }
     fn ring_live(&mut self) -> bool {

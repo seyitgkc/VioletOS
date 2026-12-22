@@ -57,11 +57,8 @@ const COVERED_RING_MS: u32 = 250;
 const FP_POLL_MS: u32 = 50;
 const CHECKING_MS: u32 = 8;
 
-const FP_MAGIC: u32 = 0x3130_5046;
-const FP_CMD_IDENTIFY: u32 = 4;
-const FP_OS_MATCH: u32 = 4;
-const FP_OS_NOMATCH: u32 = 5;
-const FP_OS_BAD_QUALITY: u32 = 6;
+#[path = "../../services/fingerprint/status.rs"]
+pub mod fp_status;
 const FP_MAX_FAILURES: u32 = 5;
 
 /// Snapshot of the Fingerprint service's read-only status page.
@@ -2050,7 +2047,7 @@ impl Display {
             self.fp_available = false;
             return;
         };
-        if fp.magic != FP_MAGIC {
+        if fp.magic != fp_status::MAGIC {
             self.fp_available = false;
             return;
         }
@@ -2078,11 +2075,11 @@ impl Display {
             return;
         }
         self.fp_seen_seq = fp.event_seq;
-        if fp.op_kind != FP_CMD_IDENTIFY {
+        if fp.op_kind != fp_status::OP_IDENTIFY {
             return;
         }
         match fp.op_status {
-            FP_OS_MATCH if fp.last_id != 0 => {
+            fp_status::OS_MATCH if fp.last_id != 0 => {
                 if self.ui.pass.biometric_unlock() {
                     self.fp_failures = 0;
                     self.fp_was_locked = false;
@@ -2090,12 +2087,12 @@ impl Display {
                     self.dirty = true;
                 }
             }
-            FP_OS_NOMATCH => {
+            fp_status::OS_NOMATCH => {
                 self.fp_failures = self.fp_failures.saturating_add(1);
                 self.fp_note = if self.fp_failures >= FP_MAX_FAILURES { "USE PASSCODE" } else { "TRY AGAIN" };
                 self.dirty = true;
             }
-            FP_OS_BAD_QUALITY => {
+            fp_status::OS_BAD_QUALITY => {
                 self.fp_note = "TOUCH SENSOR FIRMLY";
                 self.dirty = true;
             }
