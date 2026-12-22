@@ -2087,6 +2087,16 @@ fn on_the_handset_the_power_keys_droplet_comes_out_and_is_pulled_to_open_the_age
     finger(&mut d, &mut p, 452, 595, false);
     let ev = sync_island(&mut d, &mut p, [0xd8, 0xd7, 0xd0, 1 << 3 | 0x40]).arg;
     assert_eq!(ev & EV_AGENT_OPEN, EV_AGENT_OPEN, "pulled in: the agent's page");
+
+    // A minimal handset image can omit /apps/agent. Home stays in front after
+    // the open request. The black transition must give it back, touches too.
+    tick(&mut d, &mut p, 40);
+    assert_eq!(p.pixel(360, 800), 0xff00_0000, "the opening covers the app");
+    assert!(d.liquid().1.covers());
+    tick(&mut d, &mut p, 120);
+    assert!(!d.liquid().1.covers(), "the Agent never launched");
+    assert_eq!(p.pixel(360, 800), 0xfff3_f2ed, "Home is visible again");
+    assert!(tap(&mut d, &mut p, 360, 800).contains(&(360, 800, true)), "Home receives touches again");
 }
 
 #[test]

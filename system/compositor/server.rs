@@ -98,6 +98,9 @@ const SPIN_NS: u64 = 500_000;
 const CLOSE_WAIT_NS: u64 = 33_400_000;
 /// The pour waits this long at most for the agent's page to be handed over once it is in front.
 const PAGE_WAIT_NS: u64 = 250_000_000;
+/// A launch can fail before the Agent ever reaches the foreground. Bound the
+/// time its opening animation may cover the current app in that case.
+const AGENT_LAUNCH_WAIT_NS: u64 = 2_000_000_000;
 /// A finger that came down on the band over an app and goes down this far (px, more down than
 /// sideways) is the app's from where it came down: Home pulls search from the very top edge
 /// (the owner, 3 December: the top-edge pull "still buggy"; a pull begun on the band never
@@ -728,9 +731,10 @@ pub struct Display {
     /// owed to it (marked cancelled) before any report of a new one.
     lift_owed: bool,
     /// A frame was handed over since the agent's page came in front (or since the runtime was
-    /// told to bring it, `agent_asked`: its refresh may come before it says so).
+    /// told to bring it, as its refresh may come before it says so).
     page_handed: bool,
-    agent_asked: bool,
+    /// When the runtime received the request to bring the Agent to the front.
+    agent_asked: Option<u64>,
     /// Since when the agent's page has been in front (0: it is not): its frame waited for at most
     /// PAGE_WAIT_NS, then the page fades in whatever the surface holds (never a pour that covers
     /// the screen for good because no frame came).
@@ -870,7 +874,7 @@ impl Display {
             page_tone: None,
             lift_owed: false,
             page_handed: false,
-            agent_asked: false,
+            agent_asked: None,
             front_since: 0,
             droplet_cover: false,
             drop_top: false,
@@ -1287,7 +1291,9 @@ impl Display {
         if m.key == SCREEN_SYNC {
             r.arg = core::mem::take(&mut self.events);
             // (the runtime has been told to bring the agent's page: its next frame is that page)
-            self.agent_asked |= r.arg & EV_AGENT_OPEN != 0;
+            if r.arg & EV_AGENT_OPEN != 0 {
+                self.agent_asked = Some(now);
+            }
             r.data[..4].copy_from_slice(&core::mem::take(&mut self.answered).to_le_bytes());
             // what the band's and the liquid's prints cost since the last SYNC (the runtime's
             // log): the most and the last (µs), and how many
@@ -1652,7 +1658,7 @@ impl Display {
         let shown = self.comp.present_open_with(hw, OPEN, r, buf, B::scan_line);
         // the agent's page handed over: its own ground, the colour its screen pours out in
         let agent = &self.band.title[..self.band.len] == b"AGENT";
-        if (agent || self.agent_asked) && !matches!(shown, Err(Refusal::NotFront) | Err(Refusal::Invalid)) {
+        if (agent || self.agent_asked.is_some()) && !matches!(shown, Err(Refusal::NotFront) | Err(Refusal::Invalid)) {
             self.page_handed = true;
             // (not while it is held from the bottom edge or runs back: the runtime puts the app
             // under it in the surface then, its title still the agent's)
@@ -2502,9 +2508,9 @@ impl Display {
             self.droplet.hide();
         }
         if agent_front || !self.droplet.covers() {
-            self.agent_asked = false;
+            self.agent_asked = None;
         }
-        if !agent_front && !self.agent_asked {
+        if !agent_front && self.agent_asked.is_none() {
             self.page_handed = false;
         }
         // the agent's page fades in only once it is in the surface (the runtime may say the agent
@@ -2514,7 +2520,10 @@ impl Display {
         } else if self.front_since == 0 {
             self.front_since = now.max(1);
         }
-        if agent_front && (self.page_handed || now.saturating_sub(self.front_since) >= PAGE_WAIT_NS) {
+        // If the app is absent (e.g. a trimmed RAM image) front_since never
+        // starts. Fade back to the current app and restore its touch routing.
+        let launch_expired = self.agent_asked.is_some_and(|sent| now.saturating_sub(sent) >= AGENT_LAUNCH_WAIT_NS);
+        if launch_expired || (agent_front && (self.page_handed || now.saturating_sub(self.front_since) >= PAGE_WAIT_NS)) {
             self.droplet.fade();
         }
         // the black gives way to the agent's screen as it pours: its page's own ground as Display

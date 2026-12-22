@@ -3,8 +3,8 @@
 //! A short press of the power key turns the screen off; the next turns it on.
 //! Turning the screen off locks the phone if a passcode is set: the trusted
 //! UI (trusted_ui.rs) then owns the screen and every touch until the right
-//! passcode is typed on its own keypad. Holding the key brings Home's power
-//! sheet, which can power the phone off. The key's rules are in lock.rs.
+//! passcode is typed on its own keypad. Holding the key summons the Agent.
+//! Pressing twice brings Home's power sheet. The key's rules are in lock.rs.
 //!
 //! In /dev/violet/sys:
 //!   power off               Home and Settings: save /data and power down
@@ -177,7 +177,13 @@ impl Runtime {
         }
         let agent_running = (0..super::MAX_APPS)
             .any(|n| self.apps[n].as_ref().is_some_and(|a| a.path == super::appstore::INSTALLER));
-        if !agent_running && self.fs.stat(super::appstore::INSTALLER).is_some() {
+        if !agent_running {
+            // A trimmed image can omit the Agent. Do not offer a handle
+            // that would cover the screen waiting for a missing app.
+            if self.fs.stat(super::appstore::INSTALLER).is_none() {
+                log!("power key held: agent not installed");
+                return;
+            }
             match self.launch(super::appstore::INSTALLER, &[], None) {
                 Ok(_) => log!("power key held: started agent in background"),
                 Err(e) => {
