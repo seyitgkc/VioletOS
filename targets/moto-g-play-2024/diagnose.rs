@@ -11,6 +11,38 @@ mod slot_health;
 mod storage_layout;
 mod ufs;
 
+#[cfg(fogona_retca_dedicated)]
+#[path = "../../services/storage/extent.rs"]
+mod extent;
+#[cfg(fogona_retca_dedicated)]
+use journal::crc32;
+#[cfg(fogona_retca_dedicated)]
+#[path = "../../services/storage/records.rs"]
+mod records;
+
+// Only the outcome is reported. The location records are committed after
+// the filesystem attaches. No file contents or data sectors are sent to USB.
+#[cfg(fogona_retca_dedicated)]
+fn retca_status(host: &mut ufs::Host, cap: u32) -> &'static str {
+    let map = match storage_layout::find_retca_dedicated(|s| host.sector(s), cap) {
+        Ok(m) => m,
+        Err(b"UFS READ") => return "read-failed",
+        Err(b"NO RETCA CLAIM") => return "missing-logical",
+        Err(_) => return "invalid-map",
+    };
+    let Some((first, count)) = map.userdata() else { return "invalid-map" };
+    let expected = records::record(extent::Place { first, count, raw: true }, true);
+    for copy in 0..2 {
+        let Some(addr) = map.address(records::RECORD + copy) else { return "invalid-map" };
+        match host.sector(addr) {
+            Ok(s) if s == expected => {}
+            Ok(_) => return "error",
+            Err(_) => return "read-failed",
+        }
+    }
+    "dedicated"
+}
+
 use core::{cell::UnsafeCell, fmt::{self, Write}};
 use slot_health::{BootSlot, FirmwarePart, EXTRA_BOOT_LUN_PARTS, REQUIRED_BOOT_LUN_PARTS, REQUIRED_XBL_PARTS};
 
@@ -55,6 +87,9 @@ impl Audit {
     fn open() -> Result<Self, ()> {
         let mut host = ufs::Host::open().map_err(|_| ())?;
         let cap = host.capacity();
+        #[cfg(fogona_retca_dedicated)]
+        let storage = retca_status(&mut host, cap);
+        #[cfg(not(fogona_retca_dedicated))]
         let storage = match storage_layout::find_daily(|s| host.sector(s), cap) {
             Ok(m) if m.userdata().is_some()
                 && m.data_offset() == storage_layout::APP_FIRST + storage_layout::APP_SECTORS => "dedicated",
@@ -69,6 +104,12 @@ impl Audit {
             Err(_) => "unknown",
         };
         let mut report = Report { bytes: [0; BLOCK], len: 0 };
+        #[cfg(fogona_retca_dedicated)]
+        {
+            let [s, e, u, end, marker, pad] =
+                storage_layout::retca_geometry(|n| host.sector(n), cap).unwrap_or([0; 6]);
+            writeln!(report, "retca\t{cap}\t{s}\t{e}\t{u}\t{end}\t{marker}\t{pad}").map_err(|_| ())?;
+        }
         writeln!(report, "ownership\t{ownership}").map_err(|_| ())?;
         writeln!(report, "storage\t{storage}").map_err(|_| ())?;
         writeln!(report, "boot_lun\t{}", host.read_boot_lun_en()?).map_err(|_| ())?;

@@ -115,6 +115,116 @@ impl Lun {
     }
 }
 
+const RETCA_CAPACITY: u32 = 15_133_696;
+const RETCA_SUPER: u64 = 41_344 * 8;
+const RETCA_DATA: u64 = 1_679_872 * 8;
+const RETCA_END: u64 = 15_100_923 * 8;
+
+fn retca_disk(logical: bool, start: u64) -> Lun {
+    let mut disk = Lun::new();
+    let e = disk.0.get_mut(&16).unwrap();
+    le64(e, 32, RETCA_SUPER / 8);
+    le64(e, 40, 1_679_744 - 1);
+    let u = &mut e[128..256];
+    u[0] = 2;
+    le64(u, 32, start / 8);
+    le64(u, 40, RETCA_END / 8 - 1);
+    u[56..72].copy_from_slice(b"u\0s\0e\0r\0d\0a\0t\0a\0");
+    let sum = crc32(e);
+    let h = disk.0.get_mut(&8).unwrap();
+    le64(h, 32, u64::from(RETCA_CAPACITY) - 1);
+    le64(h, 48, RETCA_END / 8 - 1);
+    le32(h, 88, sum);
+    le32(h, 16, 0);
+    let sum = crc32(&h[..92]);
+    le32(h, 16, sum);
+
+    let mut page = metadata(2048);
+    let (h, b) = page.split_at_mut(256);
+    if !logical {
+        b[52..62].copy_from_slice(b"system_b\0\0");
+    }
+    le64(b, 224 + 16, 0x190000000);
+    h[48..80].copy_from_slice(&sha(&b[..288]));
+    h[12..44].fill(0);
+    let sum = sha(h);
+    h[12..44].copy_from_slice(&sum);
+    for slot in [0, 1, 3, 4] {
+        disk.set_slot(slot, &page);
+    }
+    let metadata = disk.0.split_off(&SUPER);
+    for (key, sector) in metadata {
+        disk.0.insert(key - SUPER + RETCA_SUPER, sector);
+    }
+    let mut m = [0; 512];
+    let claim = crate::fogona_layout::RETCA_CLAIM;
+    m[..claim.len()].copy_from_slice(claim);
+    disk.0.insert(start, m);
+    disk
+}
+
+fn mount_retca(d: &Lun) -> Option<crate::fogona_layout::Allocation> {
+    crate::fogona_layout::find_retca_dedicated(
+        |s| Ok(d.0.get(&s).copied().unwrap_or([0; 512])),
+        RETCA_CAPACITY,
+    ).ok()
+}
+
+#[test]
+fn retca_dedicated_never_exposes_super_claim_or_backup_gpt() {
+    use crate::fogona_layout::{find_daily, APP_FIRST, APP_SECTORS};
+    let disk = retca_disk(false, RETCA_DATA);
+    let map = mount_retca(&disk).unwrap();
+    let first = RETCA_DATA + 8;
+    let after = (RETCA_END - first) as usize;
+    let data = APP_FIRST + APP_SECTORS;
+    for i in [0, APP_FIRST - 1, APP_FIRST, SECTORS as usize - 1, SECTORS as usize,
+              data - 1, data, after - 1] {
+        assert_eq!(map.address(i), Some(first + i as u64));
+    }
+    assert_eq!(map.data_offset(), data);
+    assert_eq!(map.userdata(), Some(((first + data as u64) as u32, (after - data) as u32)));
+    assert_eq!(map.address(after), None);
+    assert_eq!(map.address(usize::MAX), None);
+    assert!(find_daily(|s| Ok(disk.0.get(&s).copied().unwrap_or([0; 512])), RETCA_CAPACITY).is_err());
+}
+
+#[test]
+fn retca_dedicated_refuses_dirty_claim_old_layout_or_unexpected_geometry() {
+    use crate::fogona_layout::{CLAIM, CLAIM_V1};
+    for old in [CLAIM, CLAIM_V1, b"", b"VioletOS"] {
+        let mut disk = retca_disk(false, RETCA_DATA);
+        let mut m = [0; 512];
+        m[..old.len()].copy_from_slice(old);
+        disk.0.insert(RETCA_DATA, m);
+        assert!(mount_retca(&disk).is_none());
+    }
+    for sector in [8, 16, RETCA_SUPER + 8, RETCA_SUPER + 24 + 3 * 128,
+                   RETCA_DATA, RETCA_DATA + 1, RETCA_DATA + 7] {
+        let mut disk = retca_disk(false, RETCA_DATA);
+        disk.0.entry(sector).or_insert([0; 512])[70] ^= 1;
+        assert!(mount_retca(&disk).is_none(), "sector {sector}");
+    }
+    assert!(mount_retca(&retca_disk(true, RETCA_DATA)).is_none());
+    assert!(mount_retca(&retca_disk(false, RETCA_DATA + 8)).is_none());
+    assert!(mount_retca(&retca_disk(false, RETCA_SUPER + 8)).is_none());
+    let mut short = retca_disk(false, RETCA_DATA);
+    let cap = RETCA_CAPACITY - 32_768;
+    let h = short.0.get_mut(&8).unwrap();
+    le64(h, 32, u64::from(cap) - 1);
+    le32(h, 16, 0);
+    let sum = crc32(&h[..92]);
+    le32(h, 16, sum);
+    assert!(crate::fogona_layout::find_retca_dedicated(
+        |s| Ok(short.0.get(&s).copied().unwrap_or([0; 512])), cap,
+    ).is_err());
+    let disk = retca_disk(false, RETCA_DATA);
+    assert!(crate::fogona_layout::find_retca_dedicated(
+        |s| if s == RETCA_DATA + 3 { Err(()) } else { Ok(disk.0.get(&s).copied().unwrap_or([0; 512])) },
+        RETCA_CAPACITY,
+    ).is_err());
+}
+
 #[test]
 fn fragmented_volume_stays_within_its_allocated_extents() {
     let map = Lun::new().mount().unwrap();

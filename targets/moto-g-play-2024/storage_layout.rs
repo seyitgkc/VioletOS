@@ -360,6 +360,76 @@ pub const APP_SECTORS: usize = (10_000_000_000u64.div_ceil(4096) * 8) as usize;
 pub const CLAIM: &[u8] = b"VioletOS XT2413-2 userdata v2\n";
 pub const CLAIM_V1: &[u8] = b"VioletOS XT2413-2 userdata v1\n";
 
+#[cfg(any(fogona_retca_dedicated, test))]
+pub const RETCA_CLAIM: &[u8] = b"VioletOS XT2413-2 RETCA -23 userdata only v1\n";
+
+/// For the read-only station check only. No sector contents leave the phone.
+#[cfg(all(fogona_diagnose, fogona_retca_dedicated))]
+pub fn retca_geometry(
+    mut io: impl FnMut(u64) -> core::result::Result<Sector, ()>,
+    capacity: u32,
+) -> Result<[u64; 6]> {
+    if capacity < 64 {
+        return Err(FORMAT);
+    }
+    let mut read = |s| io(s).map_err(|_| IO);
+    let (sup, area) = partitions(&mut read, capacity, USERDATA_NAME)?;
+    let area = area.ok_or(FORMAT)?;
+    let claimed = named(&read(area.first)?, RETCA_CLAIM);
+    let mut padded = true;
+    for i in 1..8 {
+        padded &= read(area.first + i)? == [0; 512];
+    }
+    Ok([sup.first / 8, sup.end / 8, area.first / 8, area.end / 8, claimed as u64, padded as u64])
+}
+
+/// Local 64 GB Canadian developer build. The stock logical volumes remain
+/// untouched. All offsets, including checkpoints and apps, are in userdata.
+#[cfg(any(fogona_retca_dedicated, test))]
+pub fn find_retca_dedicated(
+    mut io: impl FnMut(u64) -> core::result::Result<Sector, ()>,
+    capacity: u32,
+) -> Result<Allocation> {
+    // Require a consistent stock super map, including all backup copies.
+    // A prior Violet logical volume belongs to another layout.
+    match resolve(&mut io, capacity, false) {
+        Err(b"NO VIOLETDATA") => {}
+        Err(e) => return Err(e),
+        Ok(_) => return Err(FORMAT),
+    }
+    let mut read = |lba| io(lba).map_err(|_| IO);
+    let (sup, area) = partitions(&mut read, capacity, USERDATA_NAME)?;
+    let area = area.ok_or(FORMAT)?;
+    if (sup.first, sup.end) != (41_344 * 8, 1_679_744 * 8)
+        || (area.first, area.end) != (1_679_872 * 8, 15_100_923 * 8)
+        // This UFS unit has another 128 MiB beyond the end predicted
+        // from userdata plus the five blocks of backup GPT. Exclude it.
+        || capacity != 15_133_696
+    {
+        return Err(FORMAT);
+    }
+    if !named(&read(area.first)?, RETCA_CLAIM) {
+        return Err(b"NO RETCA CLAIM");
+    }
+    for n in 1..8 {
+        if read(area.first + n)? != [0; 512] {
+            return Err(FORMAT);
+        }
+    }
+    // Preserve the existing virtual 500 MiB boundary. Its two sides are
+    // contiguous on this disk. The entire 4 KiB claim is outside both.
+    let base = area.first + 8;
+    let mut spans = [Span { first: 0, end: 0 }; 32];
+    spans[0] = Span { first: 0, end: SECTORS };
+    Ok(Allocation {
+        spans,
+        count: 1,
+        base,
+        userdata: Some(Span { first: base + SECTORS, end: area.end }),
+        data_offset: APP_FIRST + APP_SECTORS,
+    })
+}
+
 /// Stock-only setup must check for a prior claim even when the logical
 /// volume is missing. Never expose the contents of Android userdata over USB.
 #[allow(dead_code)]

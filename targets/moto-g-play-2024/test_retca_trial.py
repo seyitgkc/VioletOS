@@ -9,10 +9,18 @@ import warnings
 from zipfile import ZipFile
 
 import build
+import build_backup
 import retca_trial as trial
 
 
 class TrialTests(unittest.TestCase):
+    def test_retca_diagnosis_cannot_erase_or_run_as_a_backup(self):
+        for kwargs in ({}, {"apply": True, "diagnose_id": "a" * 16},
+                       {"reset_id": "b" * 16, "diagnose_id": "a" * 16},
+                       {"userdata_bytes": 4096, "diagnose_id": "a" * 16}):
+            with self.assertRaises(ValueError):
+                build_backup.build(Path("unused"), retca_dedicated=True, **kwargs)
+
     def test_radio_must_match_before_extraction(self):
         data = b"fixture"
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
@@ -41,6 +49,28 @@ class TrialTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "timed Ilitek"):
                     build.build(Path("unused"), retca_radio=Path("radio.img"), timeout_sec=timeout,
                                 ilitek_firmware=Path("panel") if touch else None)
+
+    def test_dedicated_requires_explicit_inputs_and_updates_off(self):
+        args = dict(retca_dedicated=True, ilitek_firmware=Path("panel"),
+                    retca_radio=Path("radio.img"), speaker_acdb=Path("acdb"),
+                    speaker_profile=Path("speaker"))
+        env = {"VIOLET_RELEASE": "0", "VIOLET_UPDATE_URL": ""}
+        for mode, options in [
+            ({"VIOLET_RELEASE": "0"}, {}),
+            ({**env, "VIOLET_UPDATE_URL": "https://example.org"}, {}),
+            ({**env, "VIOLET_RELEASE": "1"}, {}),
+            (env, {"retca_radio": None}), (env, {"ilitek_firmware": None}),
+            (env, {"timeout_sec": 1}), (env, {"skip_initfs": True}),
+            (env, {"fp_probe": True}), (env, {"wlan_firmware": Path("other")}),
+            ({**env, "VIOLET_TEST_USB_PROMPTS": "1"}, {}),
+        ]:
+            with self.subTest(mode=mode, options=options), patch.dict(os.environ, mode, clear=True):
+                with self.assertRaisesRegex(SystemExit, "RETCA"):
+                    build.build(Path("unused"), **{**args, **options})
+        with patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory() as tmp:
+            # Passing the build gates never skips checking the touch firmware.
+            with self.assertRaisesRegex(SystemExit, "Ilitek firmware check"):
+                build.build(Path(tmp), **{**args, "ilitek_firmware": Path(tmp) / "missing"})
 
     def test_no_mixed_inputs_or_privileged_probes(self):
         for arg in ("wlan_firmware", "audio_firmware", "ipa_firmware", "gpu_firmware",

@@ -1,5 +1,7 @@
 //! Location and root-key records shared with the Fogona offline converter.
-use super::{crc32, extent, RootKey};
+use super::{crc32, extent};
+#[cfg(not(fogona_diagnose))]
+use super::RootKey;
 use extent::Place;
 
 pub const RECORD: usize = extent::SMALL_FIRST + 2;
@@ -44,6 +46,7 @@ pub fn root_sector(key: &[u8; 32]) -> [u8; 512] {
     s[508..].copy_from_slice(&sum.to_le_bytes());
     s
 }
+#[cfg(not(fogona_diagnose))]
 pub fn parse_root(s: &[u8; 512]) -> Option<RootKey> {
     let sum = u32::from_le_bytes([s[508], s[509], s[510], s[511]]);
     let key: &[u8; 32] = s[32..64].try_into().unwrap();

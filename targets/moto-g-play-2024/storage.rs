@@ -84,7 +84,10 @@ impl Disk {
     pub fn open_checked() -> Result<Self, &'static [u8]> {
         let mut host = ufs::Host::open()?;
         let capacity = host.capacity();
+        #[cfg(not(fogona_retca_dedicated))]
         let map = layout::find_daily(|s| host.sector(s), capacity)?;
+        #[cfg(fogona_retca_dedicated)]
+        let map = layout::find_retca_dedicated(|s| host.sector(s), capacity)?;
         Ok(Self {
             sectors: APP_FIRST,
             host,
@@ -313,6 +316,10 @@ impl Disk {
     /// is safe; returns `None` on RAM `fastboot boot` trials, ambiguous GPTs, or
     /// unpopulated factory slot B so OTA staging is refused (`slot = 0`).
     pub fn open_ab_ota(&mut self) -> Option<(usize, u32)> {
+        // The Canadian developer image has no second provisioned VioletOS slot.
+        if cfg!(fogona_retca_dedicated) {
+            return None;
+        }
         let stamp = unsafe { &*(STAMP_VA as *const [u8; 40]) };
         let info = slot_health::detect_running_slot_luns(&mut self.host, stamp).ok()?;
         if self.host.read_boot_lun_en().ok()? != info.running.slot.ufs_boot_lun_en() {
